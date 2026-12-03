@@ -5,12 +5,17 @@
 RepoDoctor is a command-line tool that examines a repository and tells you
 what it is built with, which conventional files are missing and which
 configuration mistakes it contains. It walks the tree once, runs every check
-concurrently, and prints an aligned list of findings with a health score. The
-same report is available as JSON for CI.
+concurrently, and prints an aligned list of findings with a health score.
+
+It also scans GitHub repositories without cloning them, keeps a local history
+of scans so you can see what got better or worse, checks pinned dependencies
+against OSV.dev, runs your own checks as plugins, and writes JSON, SARIF and
+Markdown. A GitHub Action wires it into code scanning and pull request
+comments.
 
 ```
 $ repodoctor scan ~/code/shop
-RepoDoctor 0.2.0  /home/me/code/shop
+RepoDoctor dev  /home/me/code/shop
 Go (go.mod), JavaScript (package.json) · go modules, npm
 
 ✓ Go project detected                                    go.mod                      project.language
@@ -18,12 +23,15 @@ Go (go.mod), JavaScript (package.json) · go modules, npm
 ✓ JavaScript project detected                            package.json                project.language
 ⚠ package.json has no package-lock.json                  package.json                project.lockfile-missing
 ✓ npm detected                                           package.json                project.package-manager
+⚠ .gitignore missing                                                                 git.gitignore-missing
+✓ 1 commit by 1 contributor on main                                                  git.repository
 ⚠ License missing                                                                    docs.license-missing
 ⚠ README.md has only 1 word                              README.md                   docs.readme-short
 ⚠ No Go tests found                                                                  tests.missing
 ⚠ No JavaScript/TypeScript tests found                                               tests.missing
 ✓ go test configured                                     go.mod                      tests.framework
 ⚠ Placeholder test script in package.json                package.json                tests.no-test-script
+⚠ Dependencies are not updated automatically                                         ci.dependency-updates-missing
 ⚠ No permissions block in ci.yml                         .github/workflows/ci.yml    ci.permissions-missing
 ✓ GitHub Actions configured                              .github/workflows/ci.yml    ci.present
 ⚠ actions/checkout is pinned to branch main              .github/workflows/ci.yml:6  ci.unpinned-action
@@ -35,11 +43,11 @@ Go (go.mod), JavaScript (package.json) · go modules, npm
 ⚠ Final stage does not set a non-root USER               Dockerfile:7                docker.root-user
 ⚠ Base image ubuntu uses :latest                         Dockerfile:7                docker.unpinned-base-image
 ⚠ No .env.example next to .env                           .env                        env.example-missing
-⚠ .env is not ignored by git                             .env                        env.file-not-ignored
+✗ .env is committed to git                               .env                        env.file-tracked
 ✗ Stripe live secret key (sk_l****)                      billing.go:3                secrets.token
 ✓ 1 TODO/FIXME/HACK marker in 1 file                                                 todo.summary
 
-Health 42/100 (D) · 8 info · 16 warn · 1 error · 9 files in 3ms
+Health 29/100 (F) · 9 info · 17 warn · 2 error · 8 files in 999ms
 ```
 
 Secrets are always masked in output, so reports can be shared safely.
