@@ -1,0 +1,11 @@
+# Build output
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+*.prof
+
+# Tooling
+/coverage.txt
+/.repodoctor.db

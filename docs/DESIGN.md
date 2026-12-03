@@ -1,0 +1,333 @@
+# RepoDoctor design
+
+RepoDoctor is a command-line tool that analyzes a repository and produces a
+diagnostic report about its health: what technologies it uses, which
+conventional files are missing, and which configuration mistakes it contains.
+
+This document describes the architecture, the interfaces checks implement,
+the package layout, the diagnostic model, and the milestone plan.
+
+## 1. Architecture
+
+A scan is a pipeline with four stages. Each stage is a separate package with
+no knowledge of the stages after it.
+
+```
+   path
+     |
+     v
+ +---------+   walks the tree once, skips .git/node_modules/...,
+ |  repo   |   produces an immutable file index + statistics
+ +---------+
+     |  *repo.Index
+     v
+ +---------+   pure function over the index: languages, package
+ | profile |   managers, dependency manifests (repo.Detect)
+ +---------+
+     |  repo.Profile
+     v
+ +---------+   runs every registered check concurrently in a bounded
+ | engine  |   worker pool, recovers panics, validates rule IDs,
+ +---------+   sorts results deterministically, computes the score
+     |  *diag.Report
+     v
+ +---------+   renders the report: terminal table, JSON
+ | report  |   (later: SARIF, PR comment markdown)
+ +---------+
+```
+
+Design rules that fall out of this:
+
+- **The filesystem is walked exactly once.** Checks never call `os.ReadDir`
+  or `filepath.Walk`. They query the `repo.Index`, which is immutable after
+  construction and therefore safe to share between goroutines without locks.
+  Reading file contents goes through `Index.Read`, which enforces a size cap.
+- **Detection happens before checks run.** Language and package-manager
+  detection is a pure function over the index and its result is handed to
+  every check through `check.Context`. Checks that only make sense for a
+  given ecosystem (for example "pytest configured") consult the profile
+  instead of re-deriving it.
+- **Checks are independent and concurrent.** A check receives a context and
+  the shared `check.Context`, and returns a slice of diagnostics. It has no
+  access to other checks' output. The engine runs them in a worker pool sized
+  by `--jobs` (default: number of CPUs). A check that panics or returns an
+  error is reported as a `CheckError` in the report; it never aborts the scan.
+- **Output is deterministic.** Diagnostics are ordered by check registration
+  order, then by file, line, rule ID and title, regardless of which goroutine
+  finished first. This keeps JSON diffs stable between runs and makes the
+  history/diff feature (milestone 5) possible.
+- **Exit codes are for CI.** `0` no findings at or above `--fail-on`
+  (default `error`), `1` findings at or above the threshold, `2` the scan
+  could not run (bad path, unknown check, usage error).
+- **Standard library first.** The only runtime dependency in milestone 1 is
+  Cobra. Later milestones add a YAML parser (GitHub Actions workflows) and a
+  pure-Go SQLite driver (scan history); both are justified in the plan below.
+
+## 2. Interfaces
+
+### Check
+
+Every scanner implements `check.Check`:
+
+```go
+type Check interface {
+    // ID is a stable lowercase slug ("docker", "env"). It is used by
+    // --only / --skip and is the prefix of every rule ID the check emits.
+    ID() string
+
+    // Description is one sentence shown by `repodoctor checks`.
+    Description() string
+
+    // Rules declares every rule this check may emit, with its fixed
+    // severity. The engine rejects diagnostics whose ID is not declared,
+    // and later milestones use this metadata for SARIF rule descriptors.
+    Rules() []Rule
+
+    // Run inspects the repository and returns zero or more diagnostics.
+    // It must be safe to call concurrently with other checks, must honor
+    // ctx cancellation for long work, and must not mutate rc.
+    Run(ctx context.Context, rc *Context) ([]diag.Diagnostic, error)
+}
+```
+
+`check.Context` is what a check gets to look at:
+
+```go
+type Context struct {
+    Root    string        // absolute path of the scanned directory
+    Index   *repo.Index   // immutable file index (paths, sizes, capped reads)
+    Profile repo.Profile  // detected languages, package managers, manifests
+}
+```
+
+`check.Rule` is a rule descriptor. Rules have a fixed severity: a check that
+wants to report the same situation at two severities declares two rules
+(for example `env.file-ignored` INFO and `env.file-not-ignored` WARN). This
+keeps the severity single-sourced and maps directly onto SARIF's
+`defaultConfiguration.level`.
+
+```go
+type Rule struct {
+    ID       string        // "docker.root-user"
+    Severity diag.Severity
+    Summary  string        // generic one-line summary for docs and SARIF
+}
+
+// Diag stamps the rule's ID and severity onto a diagnostic.
+func (r Rule) Diag(d diag.Diagnostic) diag.Diagnostic
+```
+
+`check.Registry` holds the enabled checks, validates them at construction
+(unique IDs, rule IDs prefixed by the check ID, no duplicate rules) and
+resolves `--only` / `--skip`.
+
+### Engine
+
+```go
+type Options struct {
+    Checks  []check.Check
+    Jobs    int          // 0 = runtime.NumCPU()
+    Index   repo.Options // skip lists, read cap
+    Version string
+}
+
+func Scan(ctx context.Context, root string, opts Options) (*diag.Report, error)
+```
+
+### Renderers
+
+```go
+func WriteTable(w io.Writer, r *diag.Report, o TableOptions) error
+func WriteJSON(w io.Writer, r *diag.Report) error
+```
+
+### Adding a check
+
+1. Create `internal/checks/<name>/<name>.go` with a type implementing
+   `check.Check`, declaring its rules as package-level `check.Rule` values.
+2. Write table-driven tests that build a temporary tree with
+   `testutil.WriteTree` and assert on emitted rule IDs and locations.
+3. Append `<name>.New()` to `checks.Default()`.
+
+No other file changes. `repodoctor checks` lists it automatically.
+
+## 3. Package layout
+
+```
+cmd/repodoctor/          main: signal handling, exit code
+internal/cli/            Cobra commands: scan, checks, version; exit codes
+internal/engine/         orchestration: index -> profile -> checks -> report
+internal/check/          Check interface, Context, Rule, Registry
+internal/checks/         Default() list of enabled checks
+internal/checks/project/ language / package manager / manifest detection
+internal/checks/docker/  Dockerfile presence and lint
+internal/checks/env/     .env hygiene
+internal/diag/           Severity, Diagnostic, Summary, Report, score
+internal/repo/           file index, statistics, technology profile
+internal/report/         table and JSON renderers
+internal/dockerfile/     small Dockerfile parser (continuations, heredocs)
+internal/gitignore/      gitignore pattern matcher (subset)
+internal/version/        version string, ldflags target
+internal/testutil/       WriteTree helper for tests
+docs/                    this document
+.github/workflows/       CI: gofmt, vet, test, self-scan
+```
+
+Import graph (no cycles; each package depends only on those listed):
+
+```
+cli      -> engine, checks, check, report, diag, version
+engine   -> check, diag, repo
+checks/* -> check, diag, repo, dockerfile, gitignore
+report   -> diag, repo
+check    -> diag, repo
+diag     -> repo
+repo, dockerfile, gitignore, version -> standard library only
+```
+
+Everything is under `internal/` because RepoDoctor is a binary, not a
+library. If a stable Go API is wanted later, `diag` and `check` are the
+packages to promote to `pkg/`.
+
+## 4. Diagnostic model
+
+```go
+type Severity int  // Info, Warn, Error; JSON "INFO" | "WARN" | "ERROR"
+
+type Diagnostic struct {
+    ID             string   `json:"id"`                       // rule ID, e.g. "docker.root-user"
+    Title          string   `json:"title"`                    // one line, specific to this finding
+    Severity       Severity `json:"severity"`
+    Description    string   `json:"description"`              // what was found and why it matters
+    File           string   `json:"file,omitempty"`           // slash-separated, relative to root
+    Line           int      `json:"line,omitempty"`           // 1-based; 0 = whole file / repository
+    Recommendation string   `json:"recommendation,omitempty"` // what to do about it
+}
+```
+
+Severity semantics:
+
+| Severity | Meaning                                                 | Score |
+|----------|---------------------------------------------------------|-------|
+| INFO     | A fact about the repository, or a passing check         | 0     |
+| WARN     | A likely problem worth reviewing; may be intentional    | -3    |
+| ERROR    | A definite problem that should be fixed before shipping | -10   |
+
+The health score starts at 100, subtracts the penalties above and clamps to
+`[0, 100]`. Grades: A >= 90, B >= 75, C >= 60, D >= 40, F below. The formula
+is deliberately simple so that a user can look at the list of findings and
+understand the number.
+
+The report wraps everything the renderers need:
+
+```go
+type Report struct {
+    Tool        Tool         // name, version
+    Path        string       // absolute scanned path
+    StartedAt   time.Time
+    DurationMS  int64
+    Profile     repo.Profile // languages, package managers, manifests
+    Stats       repo.Stats   // files, directories, bytes, skipped dirs
+    Checks      []string     // IDs of the checks that ran
+    Diagnostics []Diagnostic
+    CheckErrors []CheckError // checks that failed or panicked
+    Summary     Summary      // counts per severity, score, grade
+}
+```
+
+Rule ID convention: `<check>.<kebab-case-rule>`. IDs are part of the
+public contract (people will `--skip` them and grep JSON for them), so a rule
+is renamed only with a deprecation note in the changelog.
+
+## 5. Milestone plan
+
+Each milestone ends with `gofmt`, `go vet`, `go test ./...`, one atomic
+commit, and updated README examples.
+
+### M1: skeleton and first three checks (this milestone)
+
+- Cobra CLI: `scan [path]` with `--format table|json`, `--output`,
+  `--fail-on`, `--jobs`, `--only`, `--skip`, `--verbose`, `--no-color`,
+  `--timeout`; `checks`; `version`.
+- `repo.Index` (single walk, skip list, capped reads), `repo.Detect`.
+- Engine with bounded concurrency, panic recovery, rule validation.
+- Checks: `project` (languages, package managers, manifests, lockfiles),
+  `docker` (present, unpinned base image, root user, missing
+  .dockerignore, ADD vs COPY, apt cache cleanup), `env` (.env not
+  gitignored, .env.example missing).
+- Table and JSON renderers, exit codes, unit tests, benchmarks for the
+  index walk and the full scan, GitHub Actions CI.
+
+### M2: content checks and the remaining local checks
+
+- `docs`: README and LICENSE presence, empty README.
+- `tests`: test configuration per ecosystem (pytest/tox, jest/vitest,
+  `_test.go`, cargo tests, JUnit) and presence of test files.
+- `ci`: GitHub Actions workflows present; unpinned `uses:` refs; missing
+  `permissions:`. Introduces `gopkg.in/yaml.v3` (justified: hand-parsing
+  YAML is a bug farm).
+- `secrets`: pattern-based detection (AWS, GitHub, Slack, private keys,
+  generic high-entropy assignments) with allow-list comments.
+- `todo`: TODO/FIXME/HACK counts.
+- `largefiles`: files above a size threshold.
+- Shared content pass: `internal/content` reads each text file once and
+  fans lines out to registered line visitors in a worker pool, with binary
+  detection and size caps. `secrets` and `todo` are built on it. Benchmarked.
+
+### M3: git awareness and configuration
+
+- Tracked-file awareness via `git ls-files -z` when git is available, with
+  fallback to the gitignore matcher; index gains `Tracked` and the walk
+  honors `.gitignore`. "Large tracked files" and "`.env` is tracked" become
+  precise (ERROR instead of WARN).
+- Repository statistics: commit count, contributors, last commit age.
+- `.repodoctor.yml` for per-repo rule disabling, thresholds, skip paths.
+
+### M4: `repodoctor github owner/repo`
+
+- GitHub REST client on `net/http` (token from `GITHUB_TOKEN`/`GH_TOKEN`,
+  rate-limit and retry handling). Downloads the default-branch tarball to a
+  temp dir and runs the local scan on it.
+- Remote-only checks: branch protection, archived flag, description and
+  topics, license detected by GitHub, stale default branch, Dependabot or
+  Renovate config.
+
+### M5: history
+
+- `repodoctor history [path]` backed by SQLite via `modernc.org/sqlite`
+  (pure Go, no cgo, so `go install` keeps working on Windows). Each scan is
+  stored keyed by path and commit; `history --diff` shows new and fixed
+  diagnostics between the last two scans.
+- `repodoctor report --format json|sarif` re-renders the last stored scan.
+
+### M6: SARIF and GitHub Action
+
+- SARIF 2.1.0 renderer built from the declared rules.
+- Composite GitHub Action that runs the scan, uploads SARIF to code
+  scanning, and posts a summary comment on pull requests.
+
+### M7: plugins and vulnerabilities
+
+- External plugin checks: executables named `repodoctor-check-<id>` on
+  `PATH` that speak JSON over stdin/stdout, the same protocol as the
+  in-process interface.
+- Dependency vulnerabilities via the OSV.dev batch API for `go.sum`,
+  `package-lock.json`, `requirements.txt` and `Cargo.lock`.
+
+## Decisions worth recording
+
+- **Why rules have fixed severities.** Fixed severities make the
+  `--fail-on` threshold predictable and give SARIF a default level per rule.
+- **Why the score is linear.** Weighted or non-linear scores hide what
+  moved the number. A linear score with two constants is easy to reason
+  about and easy to tune with `.repodoctor.yml` later.
+- **Why no `init()` registration.** Checks are listed explicitly in
+  `checks.Default()`. Explicit lists are greppable and make `--only` order
+  obvious; `init()` magic makes the enabled set depend on imports.
+- **Why the `.env` rule is WARN, not ERROR, in M1.** Without git we cannot
+  tell a committed `.env` from a local one that is merely not yet ignored.
+  M3 upgrades a tracked `.env` to ERROR.
+- **Why unicode symbols.** The table uses the check, warning and cross
+  marks to match the product sketch. They render in Windows Terminal, macOS
+  Terminal and every Linux terminal in current use; `--format json` is the
+  machine interface.
