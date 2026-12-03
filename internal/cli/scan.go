@@ -37,6 +37,8 @@ type scanOptions struct {
 	config   string
 	noConfig bool
 	noGit    bool
+	save     bool
+	db       string
 }
 
 // target is what a scan runs against.
@@ -47,6 +49,8 @@ type target struct {
 	display string
 	// remote is hosting metadata for remote scans.
 	remote *hosting.Metadata
+	// key identifies the target in the history database.
+	key string
 }
 
 // Formats lists the supported --format values.
@@ -64,6 +68,8 @@ func addScanFlags(f *pflag.FlagSet, o *scanOptions) {
 	f.DurationVar(&o.timeout, "timeout", 0, "abort after this duration, e.g. 30s (0 = no limit)")
 	f.StringVarP(&o.config, "config", "c", "", "configuration file (default: .repodoctor.yml in the scanned directory)")
 	f.BoolVar(&o.noConfig, "no-config", false, "ignore any .repodoctor.yml")
+	f.BoolVar(&o.save, "save", false, "store the report in the history database")
+	addDBFlag(f, &o.db)
 }
 
 func newScanCommand() *cobra.Command {
@@ -88,7 +94,7 @@ Exit codes: 0 no findings at or above --fail-on, 1 findings at or above
 			}
 			ctx, cancel := scanContext(cmd, o)
 			defer cancel()
-			return runScan(ctx, cmd, o, target{root: root})
+			return runScan(ctx, cmd, o, target{root: root, key: localKey(root)})
 		},
 	}
 	addScanFlags(cmd.Flags(), &o)
@@ -165,6 +171,14 @@ func runScan(ctx context.Context, cmd *cobra.Command, o scanOptions, t target) e
 		if cfg.Path != "" {
 			rep.Config = ".repodoctor.yml (from the repository)"
 		}
+	}
+
+	if o.save {
+		id, err := saveReport(ctx, o.db, t.key, rep)
+		if err != nil {
+			return fail(err)
+		}
+		defer fmt.Fprintf(cmd.ErrOrStderr(), "Saved as scan #%d (repodoctor history %s)\n", id, quoteArg(t.key))
 	}
 
 	stdout := cmd.OutOrStdout()

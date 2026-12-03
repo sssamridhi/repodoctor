@@ -46,11 +46,11 @@ Secrets are always masked in output, so reports can be shared safely.
 
 ## Status
 
-Milestone 4 is complete: eleven checks covering project type, git history,
+Milestone 5 is complete: eleven checks covering project type, git history,
 hosting metadata, docs, tests, CI, Docker, env files, secrets, large files
-and TODO markers; git awareness; a `.repodoctor.yml` configuration file; and
+and TODO markers; git awareness; a `.repodoctor.yml` configuration file;
 `repodoctor github owner/repo` for scanning GitHub repositories without
-cloning them. See the
+cloning them; and a local SQLite history with scan-to-scan diffs. See the
 [roadmap](#roadmap) for what comes next and [docs/DESIGN.md](docs/DESIGN.md)
 for the architecture.
 
@@ -90,6 +90,8 @@ repodoctor scan [path] [flags]
 | `-c, --config FILE`   |         | configuration file (default: `.repodoctor.yml` in the scanned directory) |
 | `--no-config`         |         | ignore any configuration file                                  |
 | `--no-git`            |         | do not ask git for tracked files and history                   |
+| `--save`              |         | store the report in the history database                       |
+| `--db FILE`           | see [History](#history) | history database location                     |
 
 Exit codes:
 
@@ -103,6 +105,8 @@ Other commands:
 
 ```bash
 repodoctor github owner/repo   # scan a GitHub repository (see below)
+repodoctor history    # list stored scans; --diff compares the last two
+repodoctor report     # re-render the last stored scan, e.g. --format json
 repodoctor checks     # list every check and the rules it can emit
 repodoctor version    # version, commit, Go toolchain
 ```
@@ -214,6 +218,53 @@ https://ghe.example.com/api/v3` or set `GITHUB_API_URL`.
 `github` accepts the same output, check and config flags as `scan`. The
 `.repodoctor.yml` inside the downloaded repository is honored. The `git`
 check is skipped because a tarball has no history.
+
+### History
+
+`--save` stores the full report in a local SQLite database. `history`
+lists stored scans of a target, and `history --diff` compares two of them,
+showing which WARN and ERROR findings are new and which were fixed.
+Findings are matched by rule, file and title rather than line number, so
+moving code around does not count as a change.
+
+```bash
+repodoctor scan . --save
+# ...remove the README, add a Dockerfile, then:
+repodoctor scan . --save
+repodoctor history
+```
+
+```
+History of /home/me/src/app
+
+ID  DATE              COMMIT   BRANCH  SCORE  GRADE  ERROR  WARN  INFO
+2   2026-12-03 16:40  4f1c2d9  main    94     A      0      2     8
+1   2026-12-03 16:36  9577bd6  main    100    A      0      0     9
+```
+
+```
+$ repodoctor history --diff
+/home/me/src/app
+Scan #1 (2026-12-03 16:36, 9577bd6) -> #2 (2026-12-03 16:40, 4f1c2d9)
+Health 100 -> 94 (-6)
+
+New (2):
+  ⚠ No README             docs.readme-missing
+  ⚠ Container runs as root  Dockerfile  docker.root-user
+```
+
+`report` re-renders a stored scan in any output format without scanning
+again: the latest scan of a target, or `--id N`. `history --all` lists every
+target; `--diff --from A --to B` compares any two scans, and both commands
+accept `--format json`.
+
+Local targets are keyed by absolute path, GitHub targets by
+`github.com/owner/repo`, so `repodoctor history spf13/cobra` finds scans made
+with `repodoctor github spf13/cobra --save`. The database lives at
+`$REPODOCTOR_DB` if set, else `history.db` under the user configuration
+directory (`~/.config/repodoctor` on Linux, `~/Library/Application
+Support/repodoctor` on macOS, `%AppData%\repodoctor` on Windows); `--db`
+overrides both. It uses a pure-Go SQLite driver, so no C compiler is needed.
 
 ### Configuration
 
@@ -427,7 +478,7 @@ Everything else is the Go standard library.
 - ~~**M3** git awareness, repository statistics, `.repodoctor.yml`
   configuration.~~ Done.
 - ~~**M4** `repodoctor github owner/repo` via the GitHub REST API.~~ Done.
-- **M5** `repodoctor history` backed by SQLite, with scan-to-scan diffs.
+- ~~**M5** `repodoctor history` backed by SQLite, with scan-to-scan diffs.~~ Done.
 - **M6** `repodoctor report --format sarif` and a GitHub Action that
   uploads results to code scanning and comments on pull requests.
 - **M7** external plugin checks and dependency vulnerability lookups

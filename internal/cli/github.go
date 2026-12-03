@@ -91,7 +91,7 @@ func runGitHub(ctx context.Context, cmd *cobra.Command, repoArg string, o github
 	if display == "" {
 		display = "github.com/" + meta.FullName
 	}
-	return runScan(ctx, cmd, o.scanOptions, target{root: dir, display: display + "@" + ref, remote: meta})
+	return runScan(ctx, cmd, o.scanOptions, target{root: dir, display: display + "@" + ref, remote: meta, key: remoteKey(meta.FullName)})
 }
 
 func firstNonEmpty(values ...string) string {

@@ -155,7 +155,7 @@ No other file changes. `repodoctor checks` lists it automatically.
 
 ```
 cmd/repodoctor/          main: signal handling, exit code
-internal/cli/            Cobra commands: scan, github, checks, version; exit codes
+internal/cli/            Cobra commands: scan, github, history, report, checks, version
 internal/engine/         orchestration: index -> profile -> checks -> report
 internal/check/          Check interface, Context, Rule, Registry
 internal/checks/         Default() list of enabled checks
@@ -171,6 +171,7 @@ internal/checks/todo/    TODO/FIXME/HACK counts
 internal/checks/gitcheck/ git history and .gitignore hygiene
 internal/checks/remote/  hosting metadata (archived, protection, activity)
 internal/gitinfo/        tracked files and history via the git CLI
+internal/history/        SQLite scan history and report diffs
 internal/github/         GitHub REST client and safe tarball extraction
 internal/hosting/        neutral hosting-service metadata type
 internal/config/         .repodoctor.yml loading and validation
@@ -189,7 +190,8 @@ docs/                    this document
 Import graph (no cycles; each package depends only on those listed):
 
 ```
-cli      -> engine, checks, check, config, github, hosting, report, diag, version
+cli      -> engine, checks, check, config, github, history, hosting, report, diag, version
+history  -> diag (+ modernc.org/sqlite)
 github   -> hosting
 checks/* -> check, content, diag, repo, dockerfile
 content  -> diag, repo
@@ -339,13 +341,25 @@ commit, and updated README examples.
   directory, metadata and display path. The `git` check is dropped for
   tarballs unless `--only git` asks for it.
 
-### M5: history
+### M5: history (done)
 
-- `repodoctor history [path]` backed by SQLite via `modernc.org/sqlite`
-  (pure Go, no cgo, so `go install` keeps working on Windows). Each scan is
-  stored keyed by path and commit; `history --diff` shows new and fixed
-  diagnostics between the last two scans.
-- `repodoctor report --format json|sarif` re-renders the last stored scan.
+- `internal/history` stores scans in SQLite via `modernc.org/sqlite` (pure
+  Go, no cgo, so `go install` and cross-compilation keep working). One
+  `scans` table holds summary columns for listing plus the full JSON
+  report, so stored reports re-render in any present or future format.
+  The schema is versioned with `PRAGMA user_version` and append-only
+  migrations; a database from a newer RepoDoctor is refused rather than
+  misread. `busy_timeout` makes concurrent `--save` runs wait instead of
+  failing.
+- Targets are keyed by absolute slash path (upper-case drive letter on
+  Windows) or `github.com/owner/repo` (lower-case). `gitinfo` now also
+  records the HEAD commit, stored per scan.
+- `history.Compare` diffs only WARN and ERROR findings, matched by rule,
+  file and title (not line) and by count for duplicates. INFO findings are
+  facts whose titles change every scan and would only add noise.
+- CLI: `--save`/`--db` on `scan` and `github`; `history` (list, `--all`,
+  `--diff`, `--from/--to`, JSON); `report` re-renders the latest or a
+  given scan. SARIF joins `report` in M6 through the shared renderer.
 
 ### M6: SARIF and GitHub Action
 

@@ -27,6 +27,7 @@ type Info struct {
 // Summary holds repository statistics.
 type Summary struct {
 	Branch       string    `json:"branch,omitempty"`
+	Commit       string    `json:"commit,omitempty"` // HEAD commit hash
 	Commits      int       `json:"commits"`
 	Contributors int       `json:"contributors"`
 	TrackedFiles int       `json:"tracked_files"`
@@ -87,7 +88,7 @@ func Load(ctx context.Context, dir string, run Runner) (*Info, error) {
 	wg.Add(3)
 	go func() { defer wg.Done(); lsOut, lsErr = run(ctx, dir, "ls-files", "-z", "--cached") }()
 	go func() { defer wg.Done(); branchOut, branchErr = run(ctx, dir, "rev-parse", "--abbrev-ref", "HEAD") }()
-	go func() { defer wg.Done(); logOut, logErr = run(ctx, dir, "log", "--format=%aE%x09%cI") }()
+	go func() { defer wg.Done(); logOut, logErr = run(ctx, dir, "log", "--format=%H%x09%aE%x09%cI") }()
 	wg.Wait()
 	if lsErr != nil {
 		return nil, lsErr
@@ -120,9 +121,13 @@ func parseLog(out []byte, s *Summary) {
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for sc.Scan() {
-		email, date, ok := strings.Cut(sc.Text(), "\t")
-		if !ok {
+		fields := strings.SplitN(sc.Text(), "\t", 3)
+		if len(fields) != 3 {
 			continue
+		}
+		hash, email, date := fields[0], fields[1], fields[2]
+		if s.Commits == 0 {
+			s.Commit = strings.TrimSpace(hash) // git log lists HEAD first
 		}
 		s.Commits++
 		if e := strings.ToLower(strings.TrimSpace(email)); e != "" {

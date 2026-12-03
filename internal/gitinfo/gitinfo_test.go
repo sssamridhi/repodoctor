@@ -35,18 +35,18 @@ func TestLoadWithFakeGit(t *testing.T) {
 		"rev-parse --abbrev-ref HEAD":     "main\n",
 		// Newest first, like git log. Lines without a tab are skipped; a bad
 		// date still counts the commit and its author.
-		"log --format=%aE%x09%cI": "a@x.io\t2026-11-30T12:00:00+00:00\n" +
-			"B@x.io\t2025-06-01T00:00:00+00:00\n" +
-			"b@x.io\t2025-01-02T03:04:05+00:00\n" +
+		"log --format=%H%x09%aE%x09%cI": "h1\ta@x.io\t2026-11-30T12:00:00+00:00\n" +
+			"h2\tB@x.io\t2025-06-01T00:00:00+00:00\n" +
+			"h3\tb@x.io\t2025-01-02T03:04:05+00:00\n" +
 			"broken line\n" +
-			"c@x.io\tnot-a-date\n",
+			"h4\tc@x.io\tnot-a-date\n",
 	}, nil)
 	info, err := gitinfo.Load(context.Background(), ".", run)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := info.Summary
-	if s.Branch != "main" || s.Commits != 4 || s.Contributors != 3 || s.TrackedFiles != 3 {
+	if s.Branch != "main" || s.Commit != "h1" || s.Commits != 4 || s.Contributors != 3 || s.TrackedFiles != 3 {
 		t.Errorf("summary = %+v", s)
 	}
 	if !s.LastCommit.Equal(time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)) || s.FirstCommit.Year() != 2025 {

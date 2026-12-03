@@ -300,8 +300,8 @@ func TestScanUsesGitAndConfig(t *testing.T) {
 			return []byte("true\n"), nil
 		case "ls-files -z --cached":
 			return []byte(".gitignore\x00.env\x00keep.txt\x00"), nil
-		case "log --format=%aE%x09%cI":
-			return []byte("a@x.io\t2026-01-01T00:00:00Z\na@x.io\t2025-01-01T00:00:00Z\nb@x.io\t2024-01-01T00:00:00Z\n"), nil
+		case "log --format=%H%x09%aE%x09%cI":
+			return []byte("h1\ta@x.io\t2026-01-01T00:00:00Z\nh2\ta@x.io\t2025-01-01T00:00:00Z\nh3\tb@x.io\t2024-01-01T00:00:00Z\n"), nil
 		}
 		return nil, errors.New("no history")
 	}
