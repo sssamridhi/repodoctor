@@ -43,7 +43,7 @@ func TestLoadWithFakeGit(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := info.Summary
-	if s.Branch != "main" || s.Commits != 42 || s.Contributors != 2 || s.TrackedFiles != 3 {
+	if s.Branch != "main" || s.Commits != 4 || s.Contributors != 3 || s.TrackedFiles != 3 {
 		t.Errorf("summary = %+v", s)
 	}
 	if !s.LastCommit.Equal(time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)) || s.FirstCommit.Year() != 2025 {

@@ -10,8 +10,8 @@ import (
 	"context"
 	"errors"
 	"os/exec"
-	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -79,48 +79,65 @@ func Load(ctx context.Context, dir string, run Runner) (*Info, error) {
 		return nil, ErrNotRepository
 	}
 
-	info := &Info{Tracked: map[string]bool{}}
-	out, err = run(ctx, dir, "ls-files", "-z", "--cached")
-	if err != nil {
-		return nil, err
+	// The three queries are independent, so they run concurrently: on
+	// Windows each git process costs a couple of hundred milliseconds.
+	var lsOut, branchOut, logOut []byte
+	var lsErr, branchErr, logErr error
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() { defer wg.Done(); lsOut, lsErr = run(ctx, dir, "ls-files", "-z", "--cached") }()
+	go func() { defer wg.Done(); branchOut, branchErr = run(ctx, dir, "rev-parse", "--abbrev-ref", "HEAD") }()
+	go func() { defer wg.Done(); logOut, logErr = run(ctx, dir, "log", "--format=%aE%x09%cI") }()
+	wg.Wait()
+	if lsErr != nil {
+		return nil, lsErr
 	}
-	for _, p := range bytes.Split(out, []byte{0}) {
+
+	info := &Info{Tracked: map[string]bool{}}
+	for _, p := range bytes.Split(lsOut, []byte{0}) {
 		if len(p) > 0 {
 			info.Tracked[string(p)] = true
 		}
 	}
 	info.Summary.TrackedFiles = len(info.Tracked)
 
-	// The remaining statistics are best effort: a repository with no
-	// commits yet has tracked files but no history.
-	if out, err := run(ctx, dir, "rev-parse", "--abbrev-ref", "HEAD"); err == nil {
-		info.Summary.Branch = strings.TrimSpace(string(out))
+	// History is best effort: a repository with no commits yet has tracked
+	// files but no HEAD, so these two queries fail.
+	if branchErr == nil {
+		info.Summary.Branch = strings.TrimSpace(string(branchOut))
 	}
-	if out, err := run(ctx, dir, "rev-list", "--count", "HEAD"); err == nil {
-		info.Summary.Commits, _ = strconv.Atoi(strings.TrimSpace(string(out)))
-	}
-	if out, err := run(ctx, dir, "log", "--format=%aE"); err == nil {
-		info.Summary.Contributors = countDistinct(out)
-	}
-	if out, err := run(ctx, dir, "log", "-1", "--format=%cI"); err == nil {
-		info.Summary.LastCommit, _ = time.Parse(time.RFC3339, strings.TrimSpace(string(out)))
-	}
-	if out, err := run(ctx, dir, "log", "--reverse", "--format=%cI", "--max-parents=0"); err == nil {
-		first, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
-		info.Summary.FirstCommit, _ = time.Parse(time.RFC3339, strings.TrimSpace(first))
+	if logErr == nil {
+		parseLog(logOut, &info.Summary)
 	}
 	return info, nil
 }
 
-// countDistinct counts distinct non-empty lines, case-insensitively. Only
-// the count is kept; author emails are never stored or reported.
-func countDistinct(out []byte) int {
-	seen := map[string]bool{}
+// parseLog reads "author-email<TAB>commit-date" lines, newest first, and
+// fills the commit count, contributor count and first/last commit dates.
+// Only the number of distinct emails is kept; the emails are discarded.
+func parseLog(out []byte, s *Summary) {
+	authors := map[string]bool{}
 	sc := bufio.NewScanner(bytes.NewReader(out))
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for sc.Scan() {
-		if l := strings.ToLower(strings.TrimSpace(sc.Text())); l != "" {
-			seen[l] = true
+		email, date, ok := strings.Cut(sc.Text(), "\t")
+		if !ok {
+			continue
+		}
+		s.Commits++
+		if e := strings.ToLower(strings.TrimSpace(email)); e != "" {
+			authors[e] = true
+		}
+		t, err := time.Parse(time.RFC3339, strings.TrimSpace(date))
+		if err != nil {
+			continue
+		}
+		if s.LastCommit.IsZero() || t.After(s.LastCommit) {
+			s.LastCommit = t
+		}
+		if s.FirstCommit.IsZero() || t.Before(s.FirstCommit) {
+			s.FirstCommit = t
 		}
 	}
-	return len(seen)
+	s.Contributors = len(authors)
 }
