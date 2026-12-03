@@ -39,6 +39,9 @@ type Context struct {
 	// Remote is the hosting service's view of the repository for remote
 	// scans (repodoctor github), nil for local scans.
 	Remote *hosting.Metadata
+	// Online allows checks to call network services (--online). Checks
+	// that need the network produce nothing when it is false.
+	Online bool
 }
 
 // Rule describes one kind of finding a check can emit. Rules have a fixed

@@ -41,6 +41,8 @@ type Options struct {
 	GitRunner gitinfo.Runner
 	// Remote is hosting metadata for remote scans; nil for local scans.
 	Remote *hosting.Metadata
+	// Online lets checks use network services.
+	Online bool
 }
 
 // Scan analyzes the directory at root and returns the report. The only
@@ -59,6 +61,7 @@ func Scan(ctx context.Context, root string, opts Options) (*diag.Report, error) 
 	rc := check.NewContext(ix)
 	rc.Config = opts.Config
 	rc.Remote = opts.Remote
+	rc.Online = opts.Online
 	if opts.Git {
 		// Any failure (no git, not a repository) just means no git data.
 		if info, err := gitinfo.Load(ctx, ix.Root(), opts.GitRunner); err == nil {

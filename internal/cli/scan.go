@@ -14,7 +14,6 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/sssamridhi/repodoctor/internal/check"
-	"github.com/sssamridhi/repodoctor/internal/checks"
 	"github.com/sssamridhi/repodoctor/internal/config"
 	"github.com/sssamridhi/repodoctor/internal/diag"
 	"github.com/sssamridhi/repodoctor/internal/engine"
@@ -25,20 +24,22 @@ import (
 
 // scanOptions holds the flags shared by every command that runs a scan.
 type scanOptions struct {
-	format   string
-	output   string
-	failOn   string
-	jobs     int
-	only     []string
-	skip     []string
-	verbose  bool
-	noColor  bool
-	timeout  time.Duration
-	config   string
-	noConfig bool
-	noGit    bool
-	save     bool
-	db       string
+	format    string
+	output    string
+	failOn    string
+	jobs      int
+	only      []string
+	skip      []string
+	verbose   bool
+	noColor   bool
+	timeout   time.Duration
+	config    string
+	noConfig  bool
+	noGit     bool
+	save      bool
+	db        string
+	noPlugins bool
+	online    bool
 }
 
 // target is what a scan runs against.
@@ -69,6 +70,8 @@ func addScanFlags(f *pflag.FlagSet, o *scanOptions) {
 	f.StringVarP(&o.config, "config", "c", "", "configuration file (default: .repodoctor.yml in the scanned directory)")
 	f.BoolVar(&o.noConfig, "no-config", false, "ignore any .repodoctor.yml")
 	f.BoolVar(&o.save, "save", false, "store the report in the history database")
+	f.BoolVar(&o.online, "online", false, "allow network lookups: dependency vulnerabilities on OSV.dev")
+	f.BoolVar(&o.noPlugins, "no-plugins", false, "do not run "+pluginGlob+" plugins found on PATH")
 	addDBFlag(f, &o.db)
 }
 
@@ -141,7 +144,9 @@ func runScan(ctx context.Context, cmd *cobra.Command, o scanOptions, t target) e
 	if err != nil {
 		return fail(err)
 	}
-	reg, err := check.NewRegistry(checks.Default()...)
+	available := availableChecks(ctx, o.noPlugins, cmd.ErrOrStderr())
+	rules := rulesOf(available)
+	reg, err := check.NewRegistry(available...)
 	if err != nil {
 		return fail(err)
 	}
@@ -162,6 +167,7 @@ func runScan(ctx context.Context, cmd *cobra.Command, o scanOptions, t target) e
 		Config:  cfg,
 		Git:     !o.noGit && t.remote == nil,
 		Remote:  t.remote,
+		Online:  o.online,
 	})
 	if err != nil {
 		return fail(contextError(err, o.timeout))
@@ -184,7 +190,7 @@ func runScan(ctx context.Context, cmd *cobra.Command, o scanOptions, t target) e
 	stdout := cmd.OutOrStdout()
 	if o.output != "" {
 		err := writeFile(o.output, func(w io.Writer) error {
-			return render(w, rep, format, report.TableOptions{Verbose: o.verbose})
+			return render(w, rep, format, report.TableOptions{Verbose: o.verbose}, rules)
 		})
 		if err != nil {
 			return fail(err)
@@ -192,7 +198,7 @@ func runScan(ctx context.Context, cmd *cobra.Command, o scanOptions, t target) e
 		fmt.Fprintf(stdout, "%s\nReport written to %s\n", report.SummaryLine(rep), o.output)
 	} else {
 		opts := report.TableOptions{Verbose: o.verbose, Color: useColor(stdout, o.noColor)}
-		if err := render(stdout, rep, format, opts); err != nil {
+		if err := render(stdout, rep, format, opts, rules); err != nil {
 			return fail(err)
 		}
 	}
@@ -225,26 +231,17 @@ func containsFold(list []string, want string) bool {
 	return false
 }
 
-func render(w io.Writer, rep *diag.Report, format string, opts report.TableOptions) error {
+// render writes rep in format. rules feed SARIF rule metadata.
+func render(w io.Writer, rep *diag.Report, format string, opts report.TableOptions, rules []check.Rule) error {
 	switch format {
 	case "json":
 		return report.WriteJSON(w, rep)
 	case "sarif":
-		return report.WriteSARIF(w, rep, allRules())
+		return report.WriteSARIF(w, rep, rules)
 	case "markdown":
 		return report.WriteMarkdown(w, rep)
 	}
 	return report.WriteTable(w, rep, opts)
-}
-
-// allRules lists every rule the built-in checks can emit, in registration
-// order, for SARIF rule metadata.
-func allRules() []check.Rule {
-	var rules []check.Rule
-	for _, c := range checks.Default() {
-		rules = append(rules, c.Rules()...)
-	}
-	return rules
 }
 
 // parseFailOn returns the threshold severity and whether a threshold is

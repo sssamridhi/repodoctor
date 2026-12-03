@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/sssamridhi/repodoctor/internal/check"
 	"github.com/sssamridhi/repodoctor/internal/diag"
 	"github.com/sssamridhi/repodoctor/internal/github"
 	"github.com/sssamridhi/repodoctor/internal/history"
@@ -355,17 +356,21 @@ func runReport(cmd *cobra.Command, arg string, o reportOptions) error {
 	if err != nil {
 		return fail(err)
 	}
+	var rules []check.Rule
+	if format == "sarif" {
+		rules = rulesOf(availableChecks(ctx, false, io.Discard))
+	}
 	stdout := cmd.OutOrStdout()
 	if o.output != "" {
 		if err := writeFile(o.output, func(w io.Writer) error {
-			return render(w, rep, format, report.TableOptions{Verbose: o.verbose})
+			return render(w, rep, format, report.TableOptions{Verbose: o.verbose}, rules)
 		}); err != nil {
 			return fail(err)
 		}
 		fmt.Fprintf(stdout, "%s\nReport written to %s\n", report.SummaryLine(rep), o.output)
 		return nil
 	}
-	if err := render(stdout, rep, format, report.TableOptions{Verbose: o.verbose, Color: useColor(stdout, o.noColor)}); err != nil {
+	if err := render(stdout, rep, format, report.TableOptions{Verbose: o.verbose, Color: useColor(stdout, o.noColor)}, rules); err != nil {
 		return fail(err)
 	}
 	return nil

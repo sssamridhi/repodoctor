@@ -46,9 +46,10 @@ Secrets are always masked in output, so reports can be shared safely.
 
 ## Status
 
-Milestone 6 is complete: eleven checks covering project type, git history,
-hosting metadata, docs, tests, CI, Docker, env files, secrets, large files
-and TODO markers; git awareness; a `.repodoctor.yml` configuration file;
+All seven milestones are complete: twelve checks covering project type, git
+history, hosting metadata, docs, tests, CI, Docker, env files, secrets,
+dependency vulnerabilities, large files and TODO markers; external plugin
+checks; git awareness; a `.repodoctor.yml` configuration file;
 `repodoctor github owner/repo` for scanning GitHub repositories without
 cloning them; a local SQLite history with scan-to-scan diffs; SARIF and
 Markdown output; and a GitHub Action for code scanning and pull request
@@ -92,6 +93,8 @@ repodoctor scan [path] [flags]
 | `-c, --config FILE`   |         | configuration file (default: `.repodoctor.yml` in the scanned directory) |
 | `--no-config`         |         | ignore any configuration file                                  |
 | `--no-git`            |         | do not ask git for tracked files and history                   |
+| `--online`            |         | allow network lookups: dependency vulnerabilities on OSV.dev   |
+| `--no-plugins`        |         | do not run `repodoctor-check-<id>` plugins found on `PATH`     |
 | `--save`              |         | store the report in the history database                       |
 | `--db FILE`           | see [History](#history) | history database location                     |
 
@@ -224,7 +227,7 @@ jobs:
       - uses: sssamridhi/repodoctor@main
         with:
           fail-on: error           # error, warn, info or never
-          # args: --skip todo      # extra flags for `repodoctor scan`
+          args: --online           # extra flags for `repodoctor scan`
           # upload-sarif: "false"  # private repos need GitHub Advanced Security
           # comment: "false"
 ```
@@ -327,6 +330,66 @@ with `repodoctor github spf13/cobra --save`. The database lives at
 directory (`~/.config/repodoctor` on Linux, `~/Library/Application
 Support/repodoctor` on macOS, `%AppData%\repodoctor` on Windows); `--db`
 overrides both. It uses a pure-Go SQLite driver, so no C compiler is needed.
+
+### Dependency vulnerabilities
+
+With `--online`, the `vulns` check reads pinned versions from `go.mod`,
+`package-lock.json` (v1 to v3), `requirements.txt` (`==` pins) and
+`Cargo.lock`, and looks them up in the [OSV.dev](https://osv.dev) database
+in one batch request. Each vulnerable package version is an ERROR naming
+the advisories, CVE aliases and severities. It recommends the lowest
+version that fixes all of them. Advisories that several databases
+republish under different IDs are counted once.
+
+```
+$ repodoctor scan . --online --only vulns --verbose
+✓ 2 dependencies checked, 2 vulnerable                                     vulns.summary
+✗ lodash 4.17.15 has 5 known vulnerabilities           package-lock.json:5 vulns.vulnerable
+    GHSA-35jh-r3h4-6jhm (CVE-2021-23337) [high]: Command Injection in lodash; ...
+    fix: Upgrade lodash to 4.18.0 or later.
+✗ minimist 1.2.5 has a known vulnerability (GHSA-xvch-5gv4-984h)  package-lock.json:6  vulns.vulnerable
+    GHSA-xvch-5gv4-984h (CVE-2021-44906) [critical]: Prototype Pollution in minimist. ...
+    fix: Upgrade minimist to 1.2.6 or later.
+```
+
+Only package names, versions and ecosystems are sent to OSV.dev; no source
+code or file contents leave the machine. Without `--online` the check does
+nothing, so scans never touch the network unless asked. Set
+`REPODOCTOR_OSV_URL` to use a mirror.
+
+### Plugins
+
+Any executable on `PATH` named `repodoctor-check-<id>` (on Windows
+`repodoctor-check-<id>.exe`, `.bat` or `.cmd`) is a plugin. It runs alongside
+the built-in checks, appears in `repodoctor checks`, and works with
+`--only`, `--skip`, rule disabling, SARIF and history like any other check.
+`--no-plugins` turns plugins off.
+
+A plugin answers two subcommands, with JSON on stdout:
+
+```bash
+$ repodoctor-check-license-header describe
+{"protocol":1,"id":"license-header","description":"Checks that Go files start with a license header",
+ "rules":[{"id":"license-header.missing","severity":"warn","summary":"Go file without a license header"}]}
+
+$ repodoctor-check-license-header run < context.json
+{"diagnostics":[{"id":"license-header.missing","title":"No license header","file":"main.go","line":1,
+ "recommendation":"Start the file with a comment naming the copyright holder and license."}]}
+```
+
+`run` receives the scan context on stdin: the absolute root, every file
+with its size and whether git would ignore it, the detected profile, and
+the git and remote summaries. It runs in the scanned directory with a
+two-minute timeout. Rule IDs must start with the plugin's ID, and
+severities come from the declared rules. A plugin that fails or prints
+anything invalid is reported as a failed check without affecting the
+others. A complete example lives in
+[examples/plugins](examples/plugins/repodoctor-check-license-header/main.go):
+
+```bash
+go install ./examples/plugins/repodoctor-check-license-header
+repodoctor checks
+```
 
 ### Configuration
 
@@ -482,6 +545,16 @@ test fixtures.
 |----------------|----------|------------------------------------------------------------------|
 | `todo.summary` | INFO     | always; counts `TODO:`, `FIXME:` and `HACK:` markers (also `TODO(name):`) in source files and lists the files with the most |
 
+### vulns
+
+Runs only with `--online`.
+
+| Rule               | Severity | Fires when                                                         |
+|--------------------|----------|--------------------------------------------------------------------|
+| `vulns.vulnerable` | ERROR    | a pinned dependency version has known vulnerabilities on OSV.dev     |
+| `vulns.summary`    | INFO     | lockfiles were checked; how many dependencies and how many vulnerable |
+| `vulns.unparsable` | WARN     | a supported lockfile could not be parsed                              |
+
 `.gitignore` evaluation, used by the env, secrets, largefiles and todo
 checks, supports negation, anchoring, directory-only patterns, globs and
 `**`, and nested `.gitignore` files override parent ones.
@@ -543,8 +616,8 @@ Everything else is the Go standard library.
 - ~~**M5** `repodoctor history` backed by SQLite, with scan-to-scan diffs.~~ Done.
 - ~~**M6** `repodoctor report --format sarif` and a GitHub Action that
   uploads results to code scanning and comments on pull requests.~~ Done.
-- **M7** external plugin checks and dependency vulnerability lookups
-  through OSV.dev.
+- ~~**M7** external plugin checks and dependency vulnerability lookups
+  through OSV.dev.~~ Done.
 
 ## License
 

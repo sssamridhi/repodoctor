@@ -166,6 +166,11 @@ internal/checks/docs/    README and LICENSE
 internal/checks/tests/   test frameworks and test files
 internal/checks/ci/      CI config and GitHub Actions lint
 internal/checks/secrets/ credential detection
+internal/checks/vulns/   OSV.dev dependency vulnerabilities (--online)
+internal/deps/           lockfile parsers (go.mod, npm, pip, cargo)
+internal/osv/            OSV.dev API client
+internal/plugin/         external repodoctor-check-<id> plugins
+examples/plugins/        example plugin
 internal/checks/largefiles/ oversized files
 internal/checks/todo/    TODO/FIXME/HACK counts
 internal/checks/gitcheck/ git history and .gitignore hygiene
@@ -191,10 +196,11 @@ action.yml               composite GitHub Action
 Import graph (no cycles; each package depends only on those listed):
 
 ```
-cli      -> engine, checks, check, config, github, history, hosting, report, diag, version
+cli      -> engine, checks, check, config, github, history, hosting, plugin, report, diag, version
 history  -> diag (+ modernc.org/sqlite)
 github   -> hosting
-checks/* -> check, content, diag, repo, dockerfile
+checks/* -> check, content, diag, repo, dockerfile, deps, osv
+plugin   -> check, diag, gitinfo, hosting, repo
 content  -> diag, repo
 check    -> config, diag, repo, gitignore, gitinfo, hosting
 config   -> diag, gitignore
@@ -384,13 +390,31 @@ commit, and updated README examples.
   injection. The `action` CI job runs the action against this repository on
   Linux and Windows.
 
-### M7: plugins and vulnerabilities
+### M7: plugins and vulnerabilities (done)
 
-- External plugin checks: executables named `repodoctor-check-<id>` on
-  `PATH` that speak JSON over stdin/stdout, the same protocol as the
-  in-process interface.
-- Dependency vulnerabilities via the OSV.dev batch API for `go.sum`,
-  `package-lock.json`, `requirements.txt` and `Cargo.lock`.
+- `internal/plugin` discovers `repodoctor-check-<id>` executables on
+  `PATH` (first match per ID wins, as in command lookup; Windows by
+  extension, Unix by exec bit) and adapts each to `check.Check`, so the
+  engine schedules, validates and reports plugins exactly like built-in
+  checks. Protocol v1 is `describe` and `run`, JSON over stdout and stdin.
+  The plugin's rules pass the same registry validation, in isolation, so
+  one broken plugin is skipped with a warning instead of failing the scan.
+  Severities always come from the declared rules. Output is capped at
+  32 MiB and stderr at its last 2 KiB, with a 10 s describe and 2 min run
+  timeout. Tests use the test binary itself as the plugin process.
+- `internal/deps` parses `go.mod` (not `go.sum`, which also lists
+  modules that were only considered), npm lockfiles v1 to v3,
+  `requirements.txt` pins (PEP 503 names) and `Cargo.lock` registry
+  packages into OSV package names.
+- `internal/osv` calls `/v1/querybatch` (1,000 queries per request,
+  following `next_page_token`) and fetches details concurrently.
+  `FixedIn` picks the lowest fixed version above the current one, using a
+  tolerant version comparison that handles numeric parts and
+  pre-releases.
+- The `vulns` check is opt-in through `--online` (`check.Context.Online`),
+  so a scan never touches the network unless asked. Distinct package
+  versions are queried once even when several lockfiles pin them, and
+  advisories that alias each other (GHSA/PYSEC/CVE) count once.
 
 ## Decisions worth recording
 

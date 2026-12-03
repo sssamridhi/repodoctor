@@ -15,6 +15,7 @@ import (
 	"github.com/sssamridhi/repodoctor/internal/checks/secrets"
 	"github.com/sssamridhi/repodoctor/internal/checks/tests"
 	"github.com/sssamridhi/repodoctor/internal/checks/todo"
+	"github.com/sssamridhi/repodoctor/internal/checks/vulns"
 )
 
 // Default returns every built-in check in report order.
@@ -29,6 +30,7 @@ func Default() []check.Check {
 		docker.New(),
 		env.New(),
 		secrets.New(),
+		vulns.New(),
 		largefiles.New(),
 		todo.New(),
 	}
