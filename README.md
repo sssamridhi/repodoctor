@@ -46,17 +46,19 @@ Secrets are always masked in output, so reports can be shared safely.
 
 ## Status
 
-Milestone 5 is complete: eleven checks covering project type, git history,
+Milestone 6 is complete: eleven checks covering project type, git history,
 hosting metadata, docs, tests, CI, Docker, env files, secrets, large files
 and TODO markers; git awareness; a `.repodoctor.yml` configuration file;
 `repodoctor github owner/repo` for scanning GitHub repositories without
-cloning them; and a local SQLite history with scan-to-scan diffs. See the
+cloning them; a local SQLite history with scan-to-scan diffs; SARIF and
+Markdown output; and a GitHub Action for code scanning and pull request
+comments. See the
 [roadmap](#roadmap) for what comes next and [docs/DESIGN.md](docs/DESIGN.md)
 for the architecture.
 
 ## Install
 
-Requires Go 1.24 or newer.
+Requires Go 1.26 or newer.
 
 ```bash
 go install github.com/sssamridhi/repodoctor/cmd/repodoctor@latest
@@ -78,7 +80,7 @@ repodoctor scan [path] [flags]
 
 | Flag                  | Default | Meaning                                                        |
 |-----------------------|---------|----------------------------------------------------------------|
-| `-f, --format`        | `table` | `table` for humans, `json` for machines                        |
+| `-f, --format`        | `table` | `table` for humans, `json` for machines, `sarif` for code scanning, `markdown` for PR comments |
 | `-o, --output FILE`   |         | write the report to a file; a one-line summary goes to stdout  |
 | `--fail-on LEVEL`     | `error` | exit 1 when findings reach `error`, `warn` or `info`; `never` disables it |
 | `--only a,b`          |         | run only these checks                                          |
@@ -172,7 +174,67 @@ Every diagnostic carries the same seven fields: `id`, `title`, `severity`,
 (1-based, omitted when the finding concerns the whole file or repository) and
 `recommendation`.
 
-### In CI
+### SARIF and Markdown
+
+`--format sarif` writes a SARIF 2.1.0 log for GitHub code scanning and other
+SARIF viewers. Every rule RepoDoctor knows is declared with its default
+level (ERROR is `error`, WARN is `warning`). Only WARN and ERROR findings
+become results, because INFO findings are facts and passing checks. File
+locations are relative to the scanned directory. Findings that concern the
+whole repository use the placeholder location `no file associated with this
+alert`, the convention OpenSSF Scorecard uses, since code scanning needs a
+location for every result. Each result carries a line-independent
+fingerprint, so an alert survives code moving around.
+
+`--format markdown` writes a compact summary for pull request comments and
+job summaries: problems in a table with their fixes, and passing checks
+folded away.
+
+Both formats also work with `report`, so a stored scan can be rendered
+again without rescanning.
+
+### In CI: the GitHub Action
+
+This repository is also a GitHub Action. It builds RepoDoctor from the
+action's own source, scans the workspace, and then:
+
+- prints the report to the log;
+- adds the Markdown summary to the job summary;
+- uploads SARIF to code scanning;
+- posts one pull request comment and updates it on every push;
+- fails the step when findings reach `fail-on`.
+
+```yaml
+name: RepoDoctor
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+  security-events: write   # upload SARIF
+  pull-requests: write     # comment on pull requests
+
+jobs:
+  repodoctor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: sssamridhi/repodoctor@main
+        with:
+          fail-on: error           # error, warn, info or never
+          # args: --skip todo      # extra flags for `repodoctor scan`
+          # upload-sarif: "false"  # private repos need GitHub Advanced Security
+          # comment: "false"
+```
+
+The inputs are `path`, `fail-on`, `args`, `upload-sarif`, `comment` and
+`token`. The outputs are `score`, `grade`, `exit-code`, `sarif-file` and
+`markdown-file`. Pull requests from forks only get a read-only token, so the
+comment step logs a warning there instead of failing.
+
+Without the action, any CI system can run the CLI directly:
 
 ```yaml
 - run: go run github.com/sssamridhi/repodoctor/cmd/repodoctor@latest scan . --fail-on warn
@@ -479,8 +541,8 @@ Everything else is the Go standard library.
   configuration.~~ Done.
 - ~~**M4** `repodoctor github owner/repo` via the GitHub REST API.~~ Done.
 - ~~**M5** `repodoctor history` backed by SQLite, with scan-to-scan diffs.~~ Done.
-- **M6** `repodoctor report --format sarif` and a GitHub Action that
-  uploads results to code scanning and comments on pull requests.
+- ~~**M6** `repodoctor report --format sarif` and a GitHub Action that
+  uploads results to code scanning and comments on pull requests.~~ Done.
 - **M7** external plugin checks and dependency vulnerability lookups
   through OSV.dev.
 

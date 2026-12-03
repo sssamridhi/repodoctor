@@ -1,0 +1,137 @@
+name: RepoDoctor
+description: Diagnose repository health, upload findings to code scanning and summarize them on pull requests.
+author: sssamridhi
+branding:
+  icon: activity
+  color: green
+
+inputs:
+  path:
+    description: Directory to scan, relative to the workspace. SARIF locations are relative to it, so keep the repository root when uploading SARIF.
+    default: "."
+  fail-on:
+    description: Fail the step when findings reach this severity (error, warn, info or never).
+    default: error
+  args:
+    description: Extra arguments for `repodoctor scan`, for example `--skip todo`.
+    default: ""
+  upload-sarif:
+    description: Upload WARN and ERROR findings to GitHub code scanning. Needs `security-events write`; private repositories also need GitHub Advanced Security.
+    default: "true"
+  comment:
+    description: Post or update one summary comment on pull requests. Needs `pull-requests write`.
+    default: "true"
+  token:
+    description: Token used for the pull request comment.
+    default: ${{ github.token }}
+
+outputs:
+  score:
+    description: Health score from 0 to 100.
+    value: ${{ steps.scan.outputs.score }}
+  grade:
+    description: Letter grade (A to F).
+    value: ${{ steps.scan.outputs.grade }}
+  exit-code:
+    description: Scan exit code (0 nothing at or above fail-on, 1 findings at or above fail-on).
+    value: ${{ steps.scan.outputs.exit-code }}
+  sarif-file:
+    description: Path of the SARIF report.
+    value: ${{ steps.scan.outputs.sarif-file }}
+  markdown-file:
+    description: Path of the Markdown summary.
+    value: ${{ steps.scan.outputs.markdown-file }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Go
+      uses: actions/setup-go@v5
+      with:
+        go-version-file: ${{ github.action_path }}/go.mod
+        cache-dependency-path: ${{ github.action_path }}/go.sum
+
+    - name: Build RepoDoctor
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: |
+        out="$RUNNER_TEMP/repodoctor"
+        mkdir -p "$out"
+        bin="$out/repodoctor$(go env GOEXE)"
+        go build -trimpath -o "$bin" ./cmd/repodoctor
+        echo "REPODOCTOR_BIN=$bin" >> "$GITHUB_ENV"
+        echo "REPODOCTOR_OUT=$out" >> "$GITHUB_ENV"
+
+    - name: Scan
+      id: scan
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_ARGS: ${{ inputs.args }}
+      run: |
+        db="$REPODOCTOR_OUT/history.db"
+        rm -f "$db"
+        set +e
+        # INPUT_ARGS is split into words on purpose.
+        # shellcheck disable=SC2086
+        "$REPODOCTOR_BIN" scan "$INPUT_PATH" --save --db "$db" --fail-on "$INPUT_FAIL_ON" \
+          --format json --output "$REPODOCTOR_OUT/report.json" $INPUT_ARGS
+        code=$?
+        set -e
+        if [ "$code" -ge 2 ]; then
+          exit "$code"
+        fi
+
+        "$REPODOCTOR_BIN" report "$INPUT_PATH" --db "$db" --verbose --no-color
+        "$REPODOCTOR_BIN" report "$INPUT_PATH" --db "$db" --format sarif --output "$REPODOCTOR_OUT/repodoctor.sarif" > /dev/null
+        "$REPODOCTOR_BIN" report "$INPUT_PATH" --db "$db" --format markdown --output "$REPODOCTOR_OUT/repodoctor.md" > /dev/null
+        cat "$REPODOCTOR_OUT/repodoctor.md" >> "$GITHUB_STEP_SUMMARY"
+
+        {
+          echo "score=$(jq -r .summary.score "$REPODOCTOR_OUT/report.json")"
+          echo "grade=$(jq -r .summary.grade "$REPODOCTOR_OUT/report.json")"
+          echo "exit-code=$code"
+          echo "sarif-file=$REPODOCTOR_OUT/repodoctor.sarif"
+          echo "markdown-file=$REPODOCTOR_OUT/repodoctor.md"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Upload SARIF
+      if: inputs.upload-sarif == 'true'
+      uses: github/codeql-action/upload-sarif@v4
+      with:
+        sarif_file: ${{ steps.scan.outputs.sarif-file }}
+        category: repodoctor
+
+    - name: Comment on the pull request
+      if: inputs.comment == 'true' && github.event.pull_request.number
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        PR: ${{ github.event.pull_request.number }}
+        REPO: ${{ github.repository }}
+        BODY: ${{ steps.scan.outputs.markdown-file }}
+      run: |
+        marker='<!-- repodoctor-report -->'
+        comment() {
+          id="$(gh api "repos/$REPO/issues/$PR/comments" --paginate \
+            --jq ".[] | select(.body | startswith(\"$marker\")) | .id" | head -n 1)"
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$id" -F "body=@$BODY" > /dev/null
+          else
+            gh api -X POST "repos/$REPO/issues/$PR/comments" -F "body=@$BODY" > /dev/null
+          fi
+        }
+        if ! comment; then
+          echo "::warning::RepoDoctor could not comment on the pull request. Grant 'pull-requests: write'; pull requests from forks only get a read-only token."
+        fi
+
+    - name: Apply fail-on
+      if: steps.scan.outputs.exit-code != '0'
+      shell: bash
+      env:
+        SCORE: ${{ steps.scan.outputs.score }}
+        FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        echo "::error::RepoDoctor found problems at or above '$FAIL_ON' (health $SCORE/100)."
+        exit 1

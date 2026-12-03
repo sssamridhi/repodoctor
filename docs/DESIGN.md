@@ -178,12 +178,13 @@ internal/config/         .repodoctor.yml loading and validation
 internal/content/        concurrent file-content scanner
 internal/diag/           Severity, Diagnostic, Summary, Report, score
 internal/repo/           file index, statistics, technology profile
-internal/report/         table and JSON renderers
+internal/report/         table, JSON, SARIF and Markdown renderers
 internal/dockerfile/     small Dockerfile parser (continuations, heredocs)
 internal/gitignore/      gitignore pattern matcher (subset)
 internal/version/        version string, ldflags target
 internal/testutil/       WriteTree helper for tests
 docs/                    this document
+action.yml               composite GitHub Action
 .github/workflows/       CI: gofmt, vet, test, self-scan
 ```
 
@@ -198,7 +199,7 @@ content  -> diag, repo
 check    -> config, diag, repo, gitignore, gitinfo, hosting
 config   -> diag, gitignore
 engine   -> check, config, diag, gitinfo, hosting, repo
-report   -> diag, repo
+report   -> check, diag, repo
 diag     -> repo, gitinfo, hosting
 repo, dockerfile, gitignore, gitinfo, hosting, version -> standard library only
 ```
@@ -361,11 +362,27 @@ commit, and updated README examples.
   `--diff`, `--from/--to`, JSON); `report` re-renders the latest or a
   given scan. SARIF joins `report` in M6 through the shared renderer.
 
-### M6: SARIF and GitHub Action
+### M6: SARIF and GitHub Action (done)
 
-- SARIF 2.1.0 renderer built from the declared rules.
-- Composite GitHub Action that runs the scan, uploads SARIF to code
-  scanning, and posts a summary comment on pull requests.
+- `report.WriteSARIF` builds a SARIF 2.1.0 log. Rule descriptors come from
+  every registered check's declared rules (stable `ruleIndex`), with the
+  rule's fixed severity as `defaultConfiguration.level`. Only WARN and
+  ERROR findings become results; INFO would surface as alerts to dismiss.
+  Repository-level findings get the placeholder location OpenSSF Scorecard
+  uses, because code scanning rejects results without one.
+  `partialFingerprints` hash rule, file and title (not line), the same
+  identity `history.Compare` uses.
+- `report.WriteMarkdown` renders a PR comment or job summary. It starts with
+  an HTML-comment marker so the action can find and update its own comment.
+  All user-controlled text is escaped for tables and HTML.
+- `action.yml` is a composite action. It builds the binary from
+  `github.action_path` (the action's own checkout, so the binary always
+  matches the action version, with no download step). It scans once with
+  `--save` into a throwaway database, then uses `report` to render the
+  table, SARIF and Markdown from that one stored scan. Inputs reach the
+  shell through `env:` rather than `${{ }}` interpolation, to avoid script
+  injection. The `action` CI job runs the action against this repository on
+  Linux and Windows.
 
 ### M7: plugins and vulnerabilities
 

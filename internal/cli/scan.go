@@ -54,7 +54,7 @@ type target struct {
 }
 
 // Formats lists the supported --format values.
-var Formats = []string{"table", "json"}
+var Formats = []string{"table", "json", "sarif", "markdown"}
 
 func addScanFlags(f *pflag.FlagSet, o *scanOptions) {
 	f.StringVarP(&o.format, "format", "f", "table", "output format: "+strings.Join(Formats, ", "))
@@ -226,10 +226,25 @@ func containsFold(list []string, want string) bool {
 }
 
 func render(w io.Writer, rep *diag.Report, format string, opts report.TableOptions) error {
-	if format == "json" {
+	switch format {
+	case "json":
 		return report.WriteJSON(w, rep)
+	case "sarif":
+		return report.WriteSARIF(w, rep, allRules())
+	case "markdown":
+		return report.WriteMarkdown(w, rep)
 	}
 	return report.WriteTable(w, rep, opts)
+}
+
+// allRules lists every rule the built-in checks can emit, in registration
+// order, for SARIF rule metadata.
+func allRules() []check.Rule {
+	var rules []check.Rule
+	for _, c := range checks.Default() {
+		rules = append(rules, c.Rules()...)
+	}
+	return rules
 }
 
 // parseFailOn returns the threshold severity and whether a threshold is

@@ -54,3 +54,35 @@ jobs:
 
       - name: self-scan
         run: go run ./cmd/repodoctor scan . --fail-on error --verbose
+
+  action:
+    name: action (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: run the action on this repository
+        id: rd
+        uses: ./
+        with:
+          fail-on: error
+          upload-sarif: "false"
+          comment: "false"
+
+      - name: check the outputs
+        shell: bash
+        env:
+          SCORE: ${{ steps.rd.outputs.score }}
+          GRADE: ${{ steps.rd.outputs.grade }}
+          SARIF: ${{ steps.rd.outputs.sarif-file }}
+          MARKDOWN: ${{ steps.rd.outputs.markdown-file }}
+        run: |
+          echo "health $SCORE/100 ($GRADE)"
+          test "$SCORE" -ge 0 && test "$SCORE" -le 100
+          test -n "$GRADE"
+          jq -e '.version == "2.1.0" and (.runs | length) == 1' "$SARIF"
+          grep -q 'repodoctor-report' "$MARKDOWN"
