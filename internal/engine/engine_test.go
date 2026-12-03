@@ -14,6 +14,7 @@ import (
 
 	"github.com/sssamridhi/repodoctor/internal/check"
 	"github.com/sssamridhi/repodoctor/internal/checks"
+	"github.com/sssamridhi/repodoctor/internal/config"
 	"github.com/sssamridhi/repodoctor/internal/diag"
 	"github.com/sssamridhi/repodoctor/internal/engine"
 	"github.com/sssamridhi/repodoctor/internal/testutil"
@@ -233,12 +234,12 @@ func TestScanWithDefaultChecks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "project.language,project.package-manager,docs.license-missing,docs.readme-missing,tests.missing,tests.framework,ci.missing,docker.dockerignore-missing,docker.present,docker.root-user,docker.unpinned-base-image,env.example-missing,env.file-not-ignored,todo.summary"
+	want := "project.language,project.package-manager,git.gitignore-missing,git.not-repository,docs.license-missing,docs.readme-missing,tests.missing,tests.framework,ci.missing,docker.dockerignore-missing,docker.present,docker.root-user,docker.unpinned-base-image,env.example-missing,env.file-not-ignored,todo.summary"
 	if got := ids(rep.Diagnostics); got != want {
 		t.Errorf("default checks:\n got %s\nwant %s", got, want)
 	}
-	if rep.Summary.Score != 73 {
-		t.Errorf("score = %d, want 73 (9 warnings)", rep.Summary.Score)
+	if rep.Summary.Score != 70 {
+		t.Errorf("score = %d, want 70 (10 warnings)", rep.Summary.Score)
 	}
 }
 
@@ -279,5 +280,45 @@ func BenchmarkScan(b *testing.B) {
 		if _, err := engine.Scan(ctx, root, opts); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+func TestScanUsesGitAndConfig(t *testing.T) {
+	root := testutil.WriteTree(t, map[string]string{
+		".gitignore":  ".env\n",
+		".env":        "A=1\n",
+		"skip/me.txt": "",
+		"keep.txt":    "",
+	})
+	cfg, err := config.Parse(strings.NewReader("ignore_paths: [skip/]\nrules:\n  disable: [env.example-missing]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		switch strings.Join(args, " ") {
+		case "rev-parse --is-inside-work-tree":
+			return []byte("true\n"), nil
+		case "ls-files -z --cached":
+			return []byte(".gitignore\x00.env\x00keep.txt\x00"), nil
+		case "rev-list --count HEAD":
+			return []byte("3\n"), nil
+		}
+		return nil, errors.New("no history")
+	}
+	rep, err := engine.Scan(context.Background(), root, engine.Options{
+		Checks: checks.Default(), Config: cfg, Git: true, GitRunner: runner,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Git == nil || rep.Git.Commits != 3 || rep.Git.TrackedFiles != 3 {
+		t.Errorf("git summary = %+v", rep.Git)
+	}
+	if rep.Stats.SkippedDirs != 1 {
+		t.Errorf("ignore_paths should prune skip/: %+v", rep.Stats)
+	}
+	got := ids(rep.Diagnostics)
+	if !strings.Contains(got, "env.file-tracked") || strings.Contains(got, "env.example-missing") || strings.Contains(got, "env.file-ignored") {
+		t.Errorf("diagnostics = %s", got)
 	}
 }

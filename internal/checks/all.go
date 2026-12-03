@@ -8,6 +8,7 @@ import (
 	"github.com/sssamridhi/repodoctor/internal/checks/docker"
 	"github.com/sssamridhi/repodoctor/internal/checks/docs"
 	"github.com/sssamridhi/repodoctor/internal/checks/env"
+	"github.com/sssamridhi/repodoctor/internal/checks/gitcheck"
 	"github.com/sssamridhi/repodoctor/internal/checks/largefiles"
 	"github.com/sssamridhi/repodoctor/internal/checks/project"
 	"github.com/sssamridhi/repodoctor/internal/checks/secrets"
@@ -19,6 +20,7 @@ import (
 func Default() []check.Check {
 	return []check.Check{
 		project.New(),
+		gitcheck.New(),
 		docs.New(),
 		tests.New(),
 		ci.New(),

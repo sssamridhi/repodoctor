@@ -68,7 +68,7 @@ type fileCount struct {
 // Run implements check.Check.
 func (Check) Run(ctx context.Context, rc *check.Context) ([]diag.Diagnostic, error) {
 	files := rc.Index.Match(func(f repo.File) bool {
-		return (sourceExts[f.Ext()] || f.Base() == "Dockerfile" || f.Base() == "Makefile") && !rc.Ignored(f.Path)
+		return (sourceExts[f.Ext()] || f.Base() == "Dockerfile" || f.Base() == "Makefile") && rc.Committable(f.Path)
 	})
 
 	var mu sync.Mutex

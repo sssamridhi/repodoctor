@@ -37,10 +37,6 @@ var (
 	}
 )
 
-// MinReadmeWords is the threshold below which a README is considered a
-// placeholder. A title plus one sentence is about this long.
-const MinReadmeWords = 25
-
 // Check implements check.Check.
 type Check struct{}
 
@@ -84,13 +80,14 @@ func (Check) Run(_ context.Context, rc *check.Context) ([]diag.Diagnostic, error
 
 	if f, ok := rootFile(rc.Index, "readme"); ok {
 		b, err := rc.Index.Read(f.Path)
-		words := MinReadmeWords // treat unreadable (huge) READMEs as fine
+		minWords := rc.Config.ReadmeMinWords()
+		words := minWords // treat unreadable (huge) READMEs as fine
 		if err == nil {
 			words = len(strings.FieldsFunc(string(b), func(r rune) bool {
 				return unicode.IsSpace(r) || r == '#' || r == '=' || r == '-' || r == '*'
 			}))
 		}
-		if words < MinReadmeWords {
+		if words < minWords {
 			out = append(out, RuleReadmeShort.Diag(diag.Diagnostic{
 				Title:          fmt.Sprintf("%s has only %d word%s", f.Base(), words, plural(words)),
 				Description:    "The README is the first thing visitors and new contributors read. A near-empty one leaves them guessing what the project does and how to run it.",

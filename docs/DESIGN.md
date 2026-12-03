@@ -168,6 +168,9 @@ internal/checks/ci/      CI config and GitHub Actions lint
 internal/checks/secrets/ credential detection
 internal/checks/largefiles/ oversized files
 internal/checks/todo/    TODO/FIXME/HACK counts
+internal/checks/gitcheck/ git history and .gitignore hygiene
+internal/gitinfo/        tracked files and history via the git CLI
+internal/config/         .repodoctor.yml loading and validation
 internal/content/        concurrent file-content scanner
 internal/diag/           Severity, Diagnostic, Summary, Report, score
 internal/repo/           file index, statistics, technology profile
@@ -183,14 +186,15 @@ docs/                    this document
 Import graph (no cycles; each package depends only on those listed):
 
 ```
-cli      -> engine, checks, check, report, diag, version
-engine   -> check, diag, repo
+cli      -> engine, checks, check, config, report, diag, version
 checks/* -> check, content, diag, repo, dockerfile
 content  -> diag, repo
-check    -> diag, repo, gitignore
+check    -> config, diag, repo, gitignore, gitinfo
+config   -> diag, gitignore
+engine   -> check, config, diag, gitinfo, repo
 report   -> diag, repo
-diag     -> repo
-repo, dockerfile, gitignore, version -> standard library only
+diag     -> repo, gitinfo
+repo, dockerfile, gitignore, gitinfo, version -> standard library only
 ```
 
 Everything is under `internal/` because RepoDoctor is a binary, not a
@@ -287,14 +291,25 @@ commit, and updated README examples.
 - `check.Context` now carries every `.gitignore` in the tree, loaded once
   per scan, so checks can ask whether a path would be committed.
 
-### M3: git awareness and configuration
+### M3: git awareness and configuration (done)
 
-- Tracked-file awareness via `git ls-files -z` when git is available, with
-  fallback to the gitignore matcher; index gains `Tracked` and the walk
-  honors `.gitignore`. "Large tracked files" and "`.env` is tracked" become
-  precise (ERROR instead of WARN).
-- Repository statistics: commit count, contributors, last commit age.
-- `.repodoctor.yml` for per-repo rule disabling, thresholds, skip paths.
+- `internal/gitinfo` runs `git ls-files -z` and a few `git log` queries.
+  Any failure (git missing, not a work tree, empty history) degrades to
+  "no git data" instead of failing the scan. The runner is injectable, so
+  tests use canned output, plus one test against a real repository.
+- `check.Context` gains `Git` and helpers: `Tracked` and `Committable`
+  (tracked, or not excluded by `.gitignore`). Content checks scan
+  committable files; a tracked `.env` is now `env.file-tracked` (ERROR).
+- New `git` check: history statistics, staleness, missing `.gitignore`,
+  files committed despite matching `.gitignore`.
+- `internal/config` loads `.repodoctor.yml` with strict decoding (unknown
+  keys are errors): `fail_on`, `checks.only/skip`, `rules.disable`,
+  `ignore_paths` (gitignore syntax, pruned during the walk) and thresholds.
+  Introduces `go.yaml.in/yaml/v3`, the maintained successor of
+  `gopkg.in/yaml.v3`; a hand-rolled parser for user-written config would
+  be a source of confusing bugs.
+- The walk still indexes ignored files rather than honoring `.gitignore`
+  during the walk, because the env and git checks need to see them.
 
 ### M4: `repodoctor github owner/repo`
 

@@ -109,7 +109,7 @@ func (Check) Rules() []check.Rule { return []check.Rule{RuleToken, RulePrivateKe
 // Run implements check.Check.
 func (Check) Run(ctx context.Context, rc *check.Context) ([]diag.Diagnostic, error) {
 	files := rc.Index.Match(func(f repo.File) bool {
-		return !skipFile(f) && !rc.Ignored(f.Path)
+		return !skipFile(f) && rc.Committable(f.Path)
 	})
 	return content.Scan(ctx, rc.Index, files, content.Options{}, ScanFile)
 }

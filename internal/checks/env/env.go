@@ -23,6 +23,10 @@ var (
 		ID: "env.file-not-ignored", Severity: diag.Warn,
 		Summary: ".env file is not ignored by git",
 	}
+	RuleFileTracked = check.Rule{
+		ID: "env.file-tracked", Severity: diag.Error,
+		Summary: ".env file is committed to git",
+	}
 	RuleExampleMissing = check.Rule{
 		ID: "env.example-missing", Severity: diag.Warn,
 		Summary: "No .env.example next to an .env file",
@@ -45,7 +49,7 @@ func (Check) Description() string {
 
 // Rules implements check.Check.
 func (Check) Rules() []check.Rule {
-	return []check.Rule{RuleFileIgnored, RuleFileNotIgnored, RuleExampleMissing}
+	return []check.Rule{RuleFileIgnored, RuleFileNotIgnored, RuleFileTracked, RuleExampleMissing}
 }
 
 // templateSuffixes mark .env files that are meant to be committed.
@@ -84,6 +88,15 @@ func (Check) Run(_ context.Context, rc *check.Context) ([]diag.Diagnostic, error
 	}
 	var out []diag.Diagnostic
 	for _, f := range envFiles {
+		if rc.Tracked(f.Path) {
+			out = append(out, RuleFileTracked.Diag(diag.Diagnostic{
+				Title:          f.Base() + " is committed to git",
+				Description:    fmt.Sprintf("%s is tracked by git, so every clone of the repository contains it, and it stays in history even after it is deleted.", f.Path),
+				File:           f.Path,
+				Recommendation: "Run `git rm --cached " + f.Path + "`, add it to .gitignore, and rotate every secret it contains. Rewriting history (git filter-repo) is the only way to remove it from past commits.",
+			}))
+			continue
+		}
 		if rc.Ignored(f.Path) {
 			out = append(out, RuleFileIgnored.Diag(diag.Diagnostic{
 				Title:       f.Base() + " is ignored by git",

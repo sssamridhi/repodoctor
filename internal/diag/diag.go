@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sssamridhi/repodoctor/internal/gitinfo"
 	"github.com/sssamridhi/repodoctor/internal/repo"
 )
 
@@ -185,12 +186,16 @@ type Tool struct {
 
 // Report is the complete result of one scan.
 type Report struct {
-	Tool        Tool         `json:"tool"`
-	Path        string       `json:"path"`
-	StartedAt   time.Time    `json:"started_at"`
-	DurationMS  int64        `json:"duration_ms"`
-	Profile     repo.Profile `json:"profile"`
-	Stats       repo.Stats   `json:"stats"`
+	Tool       Tool         `json:"tool"`
+	Path       string       `json:"path"`
+	StartedAt  time.Time    `json:"started_at"`
+	DurationMS int64        `json:"duration_ms"`
+	Profile    repo.Profile `json:"profile"`
+	Stats      repo.Stats   `json:"stats"`
+	// Git is nil when the directory is not a git work tree.
+	Git *gitinfo.Summary `json:"git,omitempty"`
+	// Config is the configuration file that was applied, if any.
+	Config      string       `json:"config,omitempty"`
 	Checks      []string     `json:"checks"`
 	Diagnostics []Diagnostic `json:"diagnostics"`
 	CheckErrors []CheckError `json:"check_errors,omitempty"`

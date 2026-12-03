@@ -46,8 +46,9 @@ Secrets are always masked in output, so reports can be shared safely.
 
 ## Status
 
-Milestone 2 is complete: nine checks covering project type, docs, tests, CI,
-Docker, env files, secrets, large files and TODO markers. See the
+Milestone 3 is complete: ten checks covering project type, git history,
+docs, tests, CI, Docker, env files, secrets, large files and TODO markers,
+plus git awareness and a `.repodoctor.yml` configuration file. See the
 [roadmap](#roadmap) for what comes next and [docs/DESIGN.md](docs/DESIGN.md)
 for the architecture.
 
@@ -84,6 +85,9 @@ repodoctor scan [path] [flags]
 | `-j, --jobs N`        | CPUs    | how many checks run at once                                    |
 | `--timeout DURATION`  | none    | abort the scan after e.g. `30s`                                |
 | `--no-color`          |         | plain output (the `NO_COLOR` environment variable does the same) |
+| `-c, --config FILE`   |         | configuration file (default: `.repodoctor.yml` in the scanned directory) |
+| `--no-config`         |         | ignore any configuration file                                  |
+| `--no-git`            |         | do not ask git for tracked files and history                   |
 
 Exit codes:
 
@@ -139,6 +143,7 @@ repodoctor scan . --format json --output report.json
     "manifests": ["go.mod", "package.json"]
   },
   "stats": { "files": 9, "directories": 2, "total_bytes": 812, "skipped_dirs": 0 },
+  "git": { "branch": "main", "commits": 48, "contributors": 3, "tracked_files": 9, "first_commit": "2025-03-01T09:12:00Z", "last_commit": "2026-12-02T17:40:00Z" },
   "checks": ["project", "docs", "tests", "ci", "docker", "env", "secrets", "largefiles", "todo"],
   "diagnostics": [
     {
@@ -166,6 +171,37 @@ Every diagnostic carries the same seven fields: `id`, `title`, `severity`,
 - run: go run github.com/sssamridhi/repodoctor/cmd/repodoctor@latest scan . --fail-on warn
 ```
 
+### Configuration
+
+Put a `.repodoctor.yml` in the repository root to tune a scan. Every key is
+optional, and unknown keys are an error so typos never pass silently.
+Command-line flags override the file.
+
+```yaml
+fail_on: warn              # default for --fail-on
+checks:
+  skip: [todo]             # same as --skip; `only` works like --only
+rules:
+  disable:                 # drop findings from these rules
+    - docker.apt-cache
+ignore_paths:              # gitignore-style patterns left out of the scan
+  - testdata/
+  - "**/*.generated.go"
+thresholds:
+  large_file_warn_mb: 5
+  large_file_error_mb: 50
+  readme_min_words: 25
+  stale_after_days: 365
+```
+
+### Git awareness
+
+When the scanned directory is inside a git work tree, RepoDoctor asks git
+which files are tracked. A committed `.env` becomes an ERROR rather than a
+warning, and content checks look at tracked files even when a later
+`.gitignore` rule matches them. Without git, they fall back to `.gitignore`
+rules. `--no-git` turns this off.
+
 ## Checks
 
 Rule IDs are stable and part of the CLI contract. Severities are fixed per
@@ -181,6 +217,19 @@ list.
 | `project.package-manager`  | INFO     | a package manager is detected (npm/pnpm/yarn/bun, poetry/pdm/uv/pipenv/pip, cargo, maven, gradle, bundler, composer, nuget, mix, pub, swiftpm, go modules, deno) |
 | `project.lockfile-missing` | WARN     | a manifest whose ecosystem expects a lockfile has none next to it    |
 | `project.unknown`          | WARN     | no manifest and no recognizable source files                          |
+
+### git
+
+| Rule                    | Severity | Fires when                                                         |
+|-------------------------|----------|--------------------------------------------------------------------|
+| `git.repository`        | INFO     | always in a git work tree; commits, contributors, branch, last commit age |
+| `git.not-repository`    | INFO     | the directory is not in a work tree, or git is not installed        |
+| `git.stale`             | WARN     | the last commit is older than `stale_after_days` (default 365)       |
+| `git.gitignore-missing` | WARN     | there is no `.gitignore` at the root                                 |
+| `git.tracked-ignored`   | WARN     | files are committed although `.gitignore` now excludes them          |
+
+Contributor counts come from distinct author emails; the emails themselves
+are never stored or reported.
 
 ### docs
 
@@ -233,6 +282,7 @@ continuations, the JSON exec form and heredocs, so script bodies inside
 |------------------------|----------|------------------------------------------------------------------------------|
 | `env.file-ignored`     | INFO     | a `.env`, `.env.local`, `.env.production`… exists and a `.gitignore` rule matches it |
 | `env.file-not-ignored` | WARN     | such a file exists and no `.gitignore` rule matches it                         |
+| `env.file-tracked`     | ERROR    | such a file is committed to git                                                |
 | `env.example-missing`  | WARN     | a directory has env files but no `.env.example`, `.env.sample`, `.env.template` or `.env.dist` |
 
 ### secrets
@@ -252,8 +302,8 @@ test fixtures.
 
 | Rule               | Severity | Fires when                                    |
 |--------------------|----------|-----------------------------------------------|
-| `largefiles.large` | WARN     | a file that is not gitignored exceeds 5 MiB   |
-| `largefiles.huge`  | ERROR    | a file that is not gitignored exceeds 50 MiB  |
+| `largefiles.large` | WARN     | a tracked or non-ignored file exceeds 5 MiB (configurable)   |
+| `largefiles.huge`  | ERROR    | a tracked or non-ignored file exceeds 50 MiB (configurable)  |
 
 ### todo
 
@@ -307,7 +357,8 @@ make bench       # index walk, gitignore matcher, content scanner, secrets and f
 make scan        # build and scan this repository
 ```
 
-The only runtime dependency is [Cobra](https://github.com/spf13/cobra).
+Runtime dependencies are [Cobra](https://github.com/spf13/cobra) for the CLI and
+[go.yaml.in/yaml](https://github.com/yaml/go-yaml) for the configuration file.
 Everything else is the Go standard library.
 
 ## Roadmap
@@ -315,8 +366,8 @@ Everything else is the Go standard library.
 - ~~**M1** CLI skeleton; project, docker and env checks.~~ Done.
 - ~~**M2** docs, tests, ci, secrets, largefiles and todo checks; concurrent
   content scanner.~~ Done.
-- **M3** git awareness (tracked files, `.gitignore`-aware walk),
-  repository statistics, `.repodoctor.yml` configuration.
+- ~~**M3** git awareness, repository statistics, `.repodoctor.yml`
+  configuration.~~ Done.
 - **M4** `repodoctor github owner/repo` via the GitHub REST API.
 - **M5** `repodoctor history` backed by SQLite, with scan-to-scan diffs.
 - **M6** `repodoctor report --format sarif` and a GitHub Action that

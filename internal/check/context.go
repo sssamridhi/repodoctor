@@ -38,3 +38,19 @@ func LoadIgnores(ix *repo.Index) *gitignore.Stack {
 func (rc *Context) Ignored(rel string) bool {
 	return rc.Ignores != nil && rc.Ignores.Ignored(rel, false)
 }
+
+// Tracked reports whether git tracks rel. It is false when git
+// information is unavailable.
+func (rc *Context) Tracked(rel string) bool {
+	return rc.Git.IsTracked(rel)
+}
+
+// HasGit reports whether git information is available.
+func (rc *Context) HasGit() bool { return rc.Git != nil }
+
+// Committable reports whether rel is, or could become, part of the
+// repository: it is tracked, or no .gitignore rule excludes it. Content
+// checks use it to skip local-only files such as an ignored .env.
+func (rc *Context) Committable(rel string) bool {
+	return rc.Tracked(rel) || !rc.Ignored(rel)
+}

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sssamridhi/repodoctor/internal/checks"
 	"github.com/sssamridhi/repodoctor/internal/cli"
 	"github.com/sssamridhi/repodoctor/internal/diag"
 	"github.com/sssamridhi/repodoctor/internal/testutil"
@@ -29,6 +30,7 @@ func goProject(t *testing.T) string {
 		"go.sum":                   "",
 		"main.go":                  "package main\n",
 		"main_test.go":             "package main\n",
+		".gitignore":               "bin/\n",
 		"LICENSE":                  "MIT\n",
 		"README.md":                "# App\n\n" + strings.Repeat("This tool does one useful thing well. ", 5),
 		".github/workflows/ci.yml": "on: push\npermissions:\n  contents: read\njobs: {}\n",
@@ -83,7 +85,7 @@ func TestScanJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &rep); err != nil {
 		t.Fatalf("invalid JSON: %v\n%s", err, out)
 	}
-	if rep.Tool.Name != "repodoctor" || len(rep.Diagnostics) == 0 || strings.Join(rep.Checks, ",") != "project,docs,tests,ci,docker,env,secrets,largefiles,todo" {
+	if rep.Tool.Name != "repodoctor" || len(rep.Diagnostics) == 0 || strings.Join(rep.Checks, ",") != allChecks() {
 		t.Errorf("report = %+v", rep)
 	}
 }
@@ -125,7 +127,7 @@ func TestScanUsageErrors(t *testing.T) {
 	}{
 		{"missing path", []string{"scan", filepath.Join(root, "nope")}, "nope"},
 		{"unknown check", []string{"scan", root, "--only", "nope"}, `unknown check "nope"`},
-		{"everything skipped", []string{"scan", root, "--skip", "project,docs,tests,ci,docker,env,secrets,largefiles,todo"}, "no checks selected"},
+		{"everything skipped", []string{"scan", root, "--skip", allChecks()}, "no checks selected"},
 		{"bad format", []string{"scan", root, "--format", "xml"}, `unknown format "xml"`},
 		{"unknown flag", []string{"scan", root, "--bogus"}, "unknown flag"},
 		{"too many args", []string{"scan", root, "extra"}, "accepts at most 1 arg"},
@@ -164,7 +166,7 @@ func TestScanOnlyAndSkip(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &rep); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(rep.Checks, ",") != "project,docs,tests,ci,env,secrets,largefiles,todo" {
+	if strings.Join(rep.Checks, ",") != strings.Replace(allChecks(), ",docker", "", 1) {
 		t.Errorf("--skip docker ran %v", rep.Checks)
 	}
 }
@@ -233,5 +235,74 @@ func TestHelp(t *testing.T) {
 	code, out, _ := run(t, "--help")
 	if code != cli.ExitOK || !strings.Contains(out, "scan") || !strings.Contains(out, "checks") {
 		t.Errorf("code=%d out=%q", code, out)
+	}
+}
+
+// allChecks returns the IDs of every default check, comma-separated.
+func allChecks() string {
+	var ids []string
+	for _, c := range checks.Default() {
+		ids = append(ids, c.ID())
+	}
+	return strings.Join(ids, ",")
+}
+
+func TestScanConfigFile(t *testing.T) {
+	root := testutil.WriteTree(t, map[string]string{
+		"go.mod": "module example.com/app\n",
+		".env":   "SECRET=1\n",
+		".repodoctor.yml": `fail_on: warn
+checks:
+  skip: [todo]
+rules:
+  disable: [env.example-missing]
+ignore_paths: [vendor2/]
+`,
+		"vendor2/Dockerfile": "FROM ubuntu\n",
+	})
+	code, out, errOut := run(t, "scan", root, "--format", "json", "--no-git")
+	if code != cli.ExitFindings {
+		t.Errorf("fail_on from config should give exit 1, got %d (stderr %q)", code, errOut)
+	}
+	var rep diag.Report
+	if err := json.Unmarshal([]byte(out), &rep); err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(rep.Config) != ".repodoctor.yml" {
+		t.Errorf("config path = %q", rep.Config)
+	}
+	for _, id := range rep.Checks {
+		if id == "todo" {
+			t.Error("todo should be skipped by config")
+		}
+	}
+	for _, d := range rep.Diagnostics {
+		if d.ID == "env.example-missing" || strings.HasPrefix(d.File, "vendor2/") {
+			t.Errorf("config should have removed %s at %s", d.ID, d.File)
+		}
+	}
+	if rep.Stats.ExcludedFiles != 0 || rep.Stats.SkippedDirs != 1 {
+		t.Errorf("stats = %+v", rep.Stats)
+	}
+
+	// Flags override the file; --no-config ignores it entirely.
+	if code, _, _ := run(t, "scan", root, "--fail-on", "error", "--no-git"); code != cli.ExitOK {
+		t.Errorf("--fail-on flag should override config, got %d", code)
+	}
+	code, out, _ = run(t, "scan", root, "--no-config", "--format", "json", "--no-git")
+	if code != cli.ExitOK || !strings.Contains(out, "env.example-missing") || strings.Contains(out, `"config"`) {
+		t.Errorf("--no-config: code=%d", code)
+	}
+}
+
+func TestScanConfigErrors(t *testing.T) {
+	bad := testutil.WriteTree(t, map[string]string{".repodoctor.yml": "fail_onn: warn\n"})
+	code, _, errOut := run(t, "scan", bad)
+	if code != cli.ExitFailure || !strings.Contains(errOut, "fail_onn") {
+		t.Errorf("bad config: code=%d stderr=%q", code, errOut)
+	}
+	code, _, errOut = run(t, "scan", goProject(t), "--config", filepath.Join(t.TempDir(), "nope.yml"))
+	if code != cli.ExitFailure || errOut == "" {
+		t.Errorf("missing --config: code=%d stderr=%q", code, errOut)
 	}
 }

@@ -7,12 +7,15 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/sssamridhi/repodoctor/internal/check"
+	"github.com/sssamridhi/repodoctor/internal/config"
 	"github.com/sssamridhi/repodoctor/internal/diag"
+	"github.com/sssamridhi/repodoctor/internal/gitinfo"
 	"github.com/sssamridhi/repodoctor/internal/repo"
 )
 
@@ -29,6 +32,12 @@ type Options struct {
 	Index repo.Options
 	// Version is recorded in the report.
 	Version string
+	// Config is the repository configuration; nil means defaults.
+	Config *config.Config
+	// Git enables asking git for tracked files and history statistics.
+	Git bool
+	// GitRunner overrides how git is invoked (tests). Nil runs git.
+	GitRunner gitinfo.Runner
 }
 
 // Scan analyzes the directory at root and returns the report. The only
@@ -36,11 +45,22 @@ type Options struct {
 // cancelled context); a failing check is recorded in the report instead.
 func Scan(ctx context.Context, root string, opts Options) (*diag.Report, error) {
 	start := time.Now()
-	ix, err := repo.Build(ctx, root, opts.Index)
+	idxOpts := opts.Index
+	if opts.Config != nil && len(opts.Config.IgnorePaths) > 0 && idxOpts.Exclude == nil {
+		idxOpts.Exclude = opts.Config.Excluded
+	}
+	ix, err := repo.Build(ctx, root, idxOpts)
 	if err != nil {
 		return nil, err
 	}
 	rc := check.NewContext(ix)
+	rc.Config = opts.Config
+	if opts.Git {
+		// Any failure (no git, not a repository) just means no git data.
+		if info, err := gitinfo.Load(ctx, ix.Root(), opts.GitRunner); err == nil {
+			rc.Git = info
+		}
+	}
 	profile := rc.Profile
 
 	jobs := opts.Jobs
@@ -48,6 +68,7 @@ func Scan(ctx context.Context, root string, opts Options) (*diag.Report, error) 
 		jobs = runtime.NumCPU()
 	}
 	diags, cerrs := runChecks(ctx, opts.Checks, rc, jobs)
+	diags = slices.DeleteFunc(diags, func(d diag.Diagnostic) bool { return opts.Config.RuleDisabled(d.ID) })
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -56,7 +77,7 @@ func Scan(ctx context.Context, root string, opts Options) (*diag.Report, error) 
 	for _, c := range opts.Checks {
 		ids = append(ids, c.ID())
 	}
-	return &diag.Report{
+	rep := &diag.Report{
 		Tool:        diag.Tool{Name: ToolName, Version: opts.Version},
 		Path:        ix.Root(),
 		StartedAt:   start.UTC(),
@@ -67,7 +88,15 @@ func Scan(ctx context.Context, root string, opts Options) (*diag.Report, error) 
 		Diagnostics: diags,
 		CheckErrors: cerrs,
 		Summary:     diag.Summarize(diags),
-	}, nil
+	}
+	if rc.Git != nil {
+		s := rc.Git.Summary
+		rep.Git = &s
+	}
+	if opts.Config != nil {
+		rep.Config = opts.Config.Path
+	}
+	return rep, nil
 }
 
 type result struct {

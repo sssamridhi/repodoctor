@@ -53,7 +53,11 @@ func WriteTable(w io.Writer, r *diag.Report, o TableOptions) error {
 	}
 
 	fmt.Fprintf(bw, "%s %s  %s\n", paint(ansiBold, "RepoDoctor"), r.Tool.Version, paint(ansiDim, r.Path))
-	fmt.Fprintf(bw, "%s\n\n", r.Profile.Summary())
+	fmt.Fprintf(bw, "%s\n", r.Profile.Summary())
+	if r.Config != "" {
+		fmt.Fprintf(bw, "%s\n", paint(ansiDim, "config: "+r.Config))
+	}
+	fmt.Fprintln(bw)
 
 	if len(r.Diagnostics) == 0 {
 		fmt.Fprintln(bw, "No findings.")

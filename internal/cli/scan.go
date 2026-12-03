@@ -13,6 +13,7 @@ import (
 
 	"github.com/sssamridhi/repodoctor/internal/check"
 	"github.com/sssamridhi/repodoctor/internal/checks"
+	"github.com/sssamridhi/repodoctor/internal/config"
 	"github.com/sssamridhi/repodoctor/internal/diag"
 	"github.com/sssamridhi/repodoctor/internal/engine"
 	"github.com/sssamridhi/repodoctor/internal/report"
@@ -20,15 +21,18 @@ import (
 )
 
 type scanOptions struct {
-	format  string
-	output  string
-	failOn  string
-	jobs    int
-	only    []string
-	skip    []string
-	verbose bool
-	noColor bool
-	timeout time.Duration
+	format   string
+	output   string
+	failOn   string
+	jobs     int
+	only     []string
+	skip     []string
+	verbose  bool
+	noColor  bool
+	timeout  time.Duration
+	config   string
+	noConfig bool
+	noGit    bool
 }
 
 func newScanCommand() *cobra.Command {
@@ -64,6 +68,9 @@ Exit codes: 0 no findings at or above --fail-on, 1 findings at or above
 	f.BoolVarP(&o.verbose, "verbose", "v", false, "show the description and recommendation under each finding")
 	f.BoolVar(&o.noColor, "no-color", false, "disable colors (NO_COLOR in the environment does the same)")
 	f.DurationVar(&o.timeout, "timeout", 0, "abort the scan after this duration, e.g. 30s (0 = no limit)")
+	f.StringVarP(&o.config, "config", "c", "", "configuration file (default: .repodoctor.yml in the scanned directory)")
+	f.BoolVar(&o.noConfig, "no-config", false, "ignore any .repodoctor.yml")
+	f.BoolVar(&o.noGit, "no-git", false, "do not ask git for tracked files and history")
 	return cmd
 }
 
@@ -72,7 +79,24 @@ func runScan(cmd *cobra.Command, root string, o scanOptions) error {
 	if format != "table" && format != "json" {
 		return fail(fmt.Errorf("unknown format %q (want table or json)", o.format))
 	}
-	failOn, failEnabled, err := parseFailOn(o.failOn)
+	cfg, err := loadConfig(root, o)
+	if err != nil {
+		return fail(err)
+	}
+	// Command-line flags win over the configuration file.
+	flags := cmd.Flags()
+	failOnValue := o.failOn
+	if !flags.Changed("fail-on") && cfg.FailOn != "" {
+		failOnValue = cfg.FailOn
+	}
+	only, skip := o.only, o.skip
+	if !flags.Changed("only") {
+		only = cfg.Checks.Only
+	}
+	if !flags.Changed("skip") {
+		skip = cfg.Checks.Skip
+	}
+	failOn, failEnabled, err := parseFailOn(failOnValue)
 	if err != nil {
 		return fail(err)
 	}
@@ -80,7 +104,7 @@ func runScan(cmd *cobra.Command, root string, o scanOptions) error {
 	if err != nil {
 		return fail(err)
 	}
-	selected, err := reg.Select(o.only, o.skip)
+	selected, err := reg.Select(only, skip)
 	if err != nil {
 		return fail(err)
 	}
@@ -99,6 +123,8 @@ func runScan(cmd *cobra.Command, root string, o scanOptions) error {
 		Checks:  selected,
 		Jobs:    o.jobs,
 		Version: version.Version,
+		Config:  cfg,
+		Git:     !o.noGit,
 	})
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
@@ -187,4 +213,17 @@ func useColor(w io.Writer, disabled bool) bool {
 		return false
 	}
 	return fi.Mode()&os.ModeCharDevice != 0
+}
+
+// loadConfig returns the configuration for a scan: the file named by
+// --config, else .repodoctor.yml in the scanned directory, else defaults.
+func loadConfig(root string, o scanOptions) (*config.Config, error) {
+	switch {
+	case o.noConfig:
+		return config.Default(), nil
+	case o.config != "":
+		return config.Load(o.config)
+	default:
+		return config.Find(root)
+	}
 }

@@ -10,8 +10,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sssamridhi/repodoctor/internal/config"
 	"github.com/sssamridhi/repodoctor/internal/diag"
 	"github.com/sssamridhi/repodoctor/internal/gitignore"
+	"github.com/sssamridhi/repodoctor/internal/gitinfo"
 	"github.com/sssamridhi/repodoctor/internal/repo"
 )
 
@@ -27,6 +29,12 @@ type Context struct {
 	// Ignores holds every .gitignore in the tree. Nil means no ignore
 	// rules are known; use Ignored rather than reading it directly.
 	Ignores *gitignore.Stack
+	// Git holds tracked files and history statistics, or nil when the
+	// directory is not a git work tree or git is unavailable.
+	Git *gitinfo.Info
+	// Config is the repository configuration. Nil means defaults; its
+	// methods are safe to call on nil.
+	Config *config.Config
 }
 
 // Rule describes one kind of finding a check can emit. Rules have a fixed

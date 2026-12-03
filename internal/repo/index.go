@@ -43,6 +43,8 @@ type Stats struct {
 	// SkippedDirs counts directories pruned by the skip list, such as
 	// node_modules or .git.
 	SkippedDirs int `json:"skipped_dirs"`
+	// ExcludedFiles counts files dropped by Options.Exclude.
+	ExcludedFiles int `json:"excluded_files,omitempty"`
 }
 
 // Options tunes how the index is built.
@@ -52,6 +54,9 @@ type Options struct {
 	SkipDirs []string
 	// MaxReadSize caps Index.Read. Zero means DefaultMaxReadSize.
 	MaxReadSize int64
+	// Exclude, when set, prunes paths (slash-separated, relative to the
+	// root) from the index. Used for the config file's ignore_paths.
+	Exclude func(rel string, isDir bool) bool
 }
 
 // DefaultMaxReadSize is the largest file Index.Read will load (4 MiB).
@@ -131,8 +136,13 @@ func Build(ctx context.Context, root string, opts Options) (*Index, error) {
 		if p == abs {
 			return nil
 		}
+		rel, err := filepath.Rel(abs, p)
+		if err != nil {
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
-			if skip[d.Name()] {
+			if skip[d.Name()] || (opts.Exclude != nil && opts.Exclude(rel, true)) {
 				ix.stats.SkippedDirs++
 				return fs.SkipDir
 			}
@@ -142,15 +152,15 @@ func Build(ctx context.Context, root string, opts Options) (*Index, error) {
 		if !d.Type().IsRegular() {
 			return nil
 		}
+		if opts.Exclude != nil && opts.Exclude(rel, false) {
+			ix.stats.ExcludedFiles++
+			return nil
+		}
 		fi, err := d.Info()
 		if err != nil {
 			return nil
 		}
-		rel, err := filepath.Rel(abs, p)
-		if err != nil {
-			return nil
-		}
-		ix.files = append(ix.files, File{Path: filepath.ToSlash(rel), Size: fi.Size()})
+		ix.files = append(ix.files, File{Path: rel, Size: fi.Size()})
 		ix.stats.TotalBytes += fi.Size()
 		return nil
 	})
