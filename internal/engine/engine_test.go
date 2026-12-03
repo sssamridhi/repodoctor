@@ -233,12 +233,12 @@ func TestScanWithDefaultChecks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "project.language,project.package-manager,docker.dockerignore-missing,docker.present,docker.root-user,docker.unpinned-base-image,env.example-missing,env.file-not-ignored"
+	want := "project.language,project.package-manager,docs.license-missing,docs.readme-missing,tests.missing,tests.framework,ci.missing,docker.dockerignore-missing,docker.present,docker.root-user,docker.unpinned-base-image,env.example-missing,env.file-not-ignored,todo.summary"
 	if got := ids(rep.Diagnostics); got != want {
 		t.Errorf("default checks:\n got %s\nwant %s", got, want)
 	}
-	if rep.Summary.Score != 85 {
-		t.Errorf("score = %d, want 85 (5 warnings)", rep.Summary.Score)
+	if rep.Summary.Score != 73 {
+		t.Errorf("score = %d, want 73 (9 warnings)", rep.Summary.Score)
 	}
 }
 

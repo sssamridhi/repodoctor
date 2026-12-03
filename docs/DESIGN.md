@@ -162,6 +162,13 @@ internal/checks/         Default() list of enabled checks
 internal/checks/project/ language / package manager / manifest detection
 internal/checks/docker/  Dockerfile presence and lint
 internal/checks/env/     .env hygiene
+internal/checks/docs/    README and LICENSE
+internal/checks/tests/   test frameworks and test files
+internal/checks/ci/      CI config and GitHub Actions lint
+internal/checks/secrets/ credential detection
+internal/checks/largefiles/ oversized files
+internal/checks/todo/    TODO/FIXME/HACK counts
+internal/content/        concurrent file-content scanner
 internal/diag/           Severity, Diagnostic, Summary, Report, score
 internal/repo/           file index, statistics, technology profile
 internal/report/         table and JSON renderers
@@ -178,9 +185,10 @@ Import graph (no cycles; each package depends only on those listed):
 ```
 cli      -> engine, checks, check, report, diag, version
 engine   -> check, diag, repo
-checks/* -> check, diag, repo, dockerfile, gitignore
+checks/* -> check, content, diag, repo, dockerfile
+content  -> diag, repo
+check    -> diag, repo, gitignore
 report   -> diag, repo
-check    -> diag, repo
 diag     -> repo
 repo, dockerfile, gitignore, version -> standard library only
 ```
@@ -258,21 +266,26 @@ commit, and updated README examples.
 - Table and JSON renderers, exit codes, unit tests, benchmarks for the
   index walk and the full scan, GitHub Actions CI.
 
-### M2: content checks and the remaining local checks
+### M2: content checks and the remaining local checks (done)
 
-- `docs`: README and LICENSE presence, empty README.
-- `tests`: test configuration per ecosystem (pytest/tox, jest/vitest,
-  `_test.go`, cargo tests, JUnit) and presence of test files.
-- `ci`: GitHub Actions workflows present; unpinned `uses:` refs; missing
-  `permissions:`. Introduces `gopkg.in/yaml.v3` (justified: hand-parsing
-  YAML is a bug farm).
-- `secrets`: pattern-based detection (AWS, GitHub, Slack, private keys,
-  generic high-entropy assignments) with allow-list comments.
-- `todo`: TODO/FIXME/HACK counts.
-- `largefiles`: files above a size threshold.
-- Shared content pass: `internal/content` reads each text file once and
-  fans lines out to registered line visitors in a worker pool, with binary
-  detection and size caps. `secrets` and `todo` are built on it. Benchmarked.
+- `docs`: README and LICENSE presence, near-empty README.
+- `tests`: test framework and test files per ecosystem (go test, pytest,
+  Jest/Vitest/Mocha/AVA/Playwright/Cypress/node:test, cargo, JUnit, RSpec,
+  PHPUnit, .NET), and npm's placeholder test script.
+- `ci`: CI configuration for eight providers; GitHub Actions lint for
+  branch-pinned or unversioned `uses:`, missing `permissions:`, and
+  `pull_request_target` workflows that check out pull request code.
+- `secrets`: known token formats (AWS, GitHub, Slack, Stripe, Google, npm,
+  OpenAI, Anthropic), PEM private keys, and high-entropy values assigned to
+  secret-looking names. Values are masked in output; `repodoctor:ignore`
+  silences a line; gitignored files are skipped.
+- `todo`: `TODO:`/`FIXME:`/`HACK:` counts with the heaviest files.
+- `largefiles`: non-ignored files over 5 MiB (WARN) and 50 MiB (ERROR).
+- `internal/content`: a concurrent scanner that reads files in a bounded
+  worker pool, skips binary (NUL in the first 8000 bytes) and oversized
+  files, and returns results in file order. Benchmarked.
+- `check.Context` now carries every `.gitignore` in the tree, loaded once
+  per scan, so checks can ask whether a path would be committed.
 
 ### M3: git awareness and configuration
 
@@ -331,3 +344,17 @@ commit, and updated README examples.
   marks to match the product sketch. They render in Windows Terminal, macOS
   Terminal and every Linux terminal in current use; `--format json` is the
   machine interface.
+- **Why no YAML parser in M2.** The workflow rules only need `uses:`,
+  `permissions:` and the `pull_request_target` trigger, which are written
+  one per line in practice. A line scanner handles them, keeps the binary
+  dependency-free beyond Cobra, and leaves room to add a real parser when a
+  rule needs YAML structure (job graphs, matrix expansion).
+- **Why each content check reads files itself.** `secrets` and `todo` each
+  run the shared concurrent scanner over their own file lists rather than
+  sharing a read-once cache. A cache would hold every text file in memory
+  for the whole scan, which is unbounded on large monorepos; the OS page
+  cache already makes the second read cheap. Revisit if profiling on real
+  repositories shows reads dominating.
+- **Why gitignored files are skipped by content checks.** Until M3 adds
+  `git ls-files`, "ignored" is the best available proxy for "not
+  committed". A secret in an ignored `.env` is a local file, not a leak.

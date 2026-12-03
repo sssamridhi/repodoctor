@@ -19,7 +19,7 @@ func run(t *testing.T, files map[string]string) []diag.Diagnostic {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rc := &check.Context{Root: root, Index: ix, Profile: repo.Detect(ix)}
+	rc := check.NewContext(ix)
 	ds, err := project.New().Run(context.Background(), rc)
 	if err != nil {
 		t.Fatal(err)

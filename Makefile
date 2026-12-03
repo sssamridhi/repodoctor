@@ -27,9 +27,9 @@ fmt-check:
 ## lint: fmt-check + vet
 lint: fmt-check vet
 
-## bench: run benchmarks for the index walk, gitignore matcher and full scan
+## bench: run benchmarks for the index walk, matchers, content scanning and full scan
 bench:
-	go test -run '^$$' -bench . -benchmem ./internal/repo/ ./internal/gitignore/ ./internal/engine/
+	go test -run '^$$' -bench . -benchmem ./internal/repo/ ./internal/gitignore/ ./internal/content/ ./internal/checks/secrets/ ./internal/engine/
 
 ## scan: build and scan this repository
 scan: build

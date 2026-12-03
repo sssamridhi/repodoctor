@@ -1,5 +1,7 @@
 # RepoDoctor
 
+[![CI](https://github.com/sssamridhi/repodoctor/actions/workflows/ci.yml/badge.svg)](https://github.com/sssamridhi/repodoctor/actions/workflows/ci.yml)
+
 RepoDoctor is a command-line tool that examines a repository and tells you
 what it is built with, which conventional files are missing and which
 configuration mistakes it contains. It walks the tree once, runs every check
@@ -8,33 +10,46 @@ same report is available as JSON for CI.
 
 ```
 $ repodoctor scan ~/code/shop
-RepoDoctor 0.1.0  /home/me/code/shop
+RepoDoctor 0.2.0  /home/me/code/shop
 Go (go.mod), JavaScript (package.json) · go modules, npm
 
-✓ Go project detected                                    go.mod        project.language
-✓ go modules detected                                    go.mod        project.package-manager
-✓ JavaScript project detected                            package.json  project.language
-⚠ package.json has no package-lock.json                  package.json  project.lockfile-missing
-✓ npm detected                                           package.json  project.package-manager
-⚠ No .dockerignore next to Dockerfile                    Dockerfile    docker.dockerignore-missing
-✓ Dockerfile found                                       Dockerfile    docker.present
-⚠ Base image golang has no tag                           Dockerfile:1  docker.unpinned-base-image
-⚠ ADD used to copy .                                     Dockerfile:3  docker.add-instead-of-copy
-⚠ apt-get install leaves the package lists in the layer  Dockerfile:4  docker.apt-cache
-⚠ Final stage does not set a non-root USER               Dockerfile:7  docker.root-user
-⚠ Base image ubuntu uses :latest                         Dockerfile:7  docker.unpinned-base-image
-✓ Compose file found                                     compose.yaml  docker.compose
-⚠ No .env.example next to .env                           .env          env.example-missing
-⚠ .env is not ignored by git                             .env          env.file-not-ignored
+✓ Go project detected                                    go.mod                      project.language
+✓ go modules detected                                    go.mod                      project.package-manager
+✓ JavaScript project detected                            package.json                project.language
+⚠ package.json has no package-lock.json                  package.json                project.lockfile-missing
+✓ npm detected                                           package.json                project.package-manager
+⚠ License missing                                                                    docs.license-missing
+⚠ README.md has only 1 word                              README.md                   docs.readme-short
+⚠ No Go tests found                                                                  tests.missing
+⚠ No JavaScript/TypeScript tests found                                               tests.missing
+✓ go test configured                                     go.mod                      tests.framework
+⚠ Placeholder test script in package.json                package.json                tests.no-test-script
+⚠ No permissions block in ci.yml                         .github/workflows/ci.yml    ci.permissions-missing
+✓ GitHub Actions configured                              .github/workflows/ci.yml    ci.present
+⚠ actions/checkout is pinned to branch main              .github/workflows/ci.yml:6  ci.unpinned-action
+⚠ No .dockerignore next to Dockerfile                    Dockerfile                  docker.dockerignore-missing
+✓ Dockerfile found                                       Dockerfile                  docker.present
+⚠ Base image golang has no tag                           Dockerfile:1                docker.unpinned-base-image
+⚠ ADD used to copy .                                     Dockerfile:3                docker.add-instead-of-copy
+⚠ apt-get install leaves the package lists in the layer  Dockerfile:4                docker.apt-cache
+⚠ Final stage does not set a non-root USER               Dockerfile:7                docker.root-user
+⚠ Base image ubuntu uses :latest                         Dockerfile:7                docker.unpinned-base-image
+⚠ No .env.example next to .env                           .env                        env.example-missing
+⚠ .env is not ignored by git                             .env                        env.file-not-ignored
+✗ Stripe live secret key (sk_l****)                      billing.go:3                secrets.token
+✓ 1 TODO/FIXME/HACK marker in 1 file                                                 todo.summary
 
-Health 73/100 (C) · 6 info · 9 warn · 0 error · 7 files in 4ms
+Health 42/100 (D) · 8 info · 16 warn · 1 error · 9 files in 3ms
 ```
+
+Secrets are always masked in output, so reports can be shared safely.
 
 ## Status
 
-Milestone 1: CLI skeleton and the first three checks (`project`, `docker`,
-`env`). See the [roadmap](#roadmap) for what comes next and
-[docs/DESIGN.md](docs/DESIGN.md) for the architecture.
+Milestone 2 is complete: nine checks covering project type, docs, tests, CI,
+Docker, env files, secrets, large files and TODO markers. See the
+[roadmap](#roadmap) for what comes next and [docs/DESIGN.md](docs/DESIGN.md)
+for the architecture.
 
 ## Install
 
@@ -90,12 +105,14 @@ repodoctor version    # version, commit, Go toolchain
 `--verbose` explains each finding and says what to do about it:
 
 ```
-$ repodoctor scan ~/code/shop --only docker --verbose
+$ repodoctor scan ~/code/shop --only secrets,ci --verbose
 ...
-⚠ Final stage does not set a non-root USER               Dockerfile:7  docker.root-user
-    No USER instruction was found in the final stage, so the container runs as root unless the base image changes the user. A process running as root inside a container has more power than it needs if it is compromised.
-    fix: Create an unprivileged user (for example `RUN adduser --system --no-create-home app`) and add `USER app` before the entrypoint.
-...
+⚠ actions/checkout is pinned to branch main  .github/workflows/ci.yml:6  ci.unpinned-action
+    A branch reference runs whatever code the action's owner pushes next, without review. A compromised or careless update executes in your workflow with its secrets.
+    fix: Pin actions/checkout to a release tag, or better, to a full commit SHA with the tag in a comment.
+✗ Stripe live secret key (sk_l****)          billing.go:3                secrets.token
+    A value matching the Stripe live secret key format appears in billing.go. Anyone with read access to the repository, or to any clone or fork of it, can use it.
+    fix: Revoke and rotate the credential now, then load it from the environment or a secret manager. Removing it from the file does not remove it from git history.
 ```
 
 ### JSON output
@@ -106,13 +123,13 @@ repodoctor scan . --format json --output report.json
 
 ```json
 {
-  "tool": { "name": "repodoctor", "version": "0.1.0" },
+  "tool": { "name": "repodoctor", "version": "0.2.0" },
   "path": "/home/me/code/shop",
-  "started_at": "2026-09-27T10:00:00Z",
-  "duration_ms": 4,
+  "started_at": "2026-12-03T10:00:00Z",
+  "duration_ms": 3,
   "profile": {
     "languages": [
-      { "name": "Go", "evidence": "go.mod", "files": 1 },
+      { "name": "Go", "evidence": "go.mod", "files": 2 },
       { "name": "JavaScript", "evidence": "package.json", "files": 0 }
     ],
     "package_managers": [
@@ -121,20 +138,20 @@ repodoctor scan . --format json --output report.json
     ],
     "manifests": ["go.mod", "package.json"]
   },
-  "stats": { "files": 7, "directories": 1, "total_bytes": 412, "skipped_dirs": 0 },
-  "checks": ["project", "docker", "env"],
+  "stats": { "files": 9, "directories": 2, "total_bytes": 812, "skipped_dirs": 0 },
+  "checks": ["project", "docs", "tests", "ci", "docker", "env", "secrets", "largefiles", "todo"],
   "diagnostics": [
     {
-      "id": "docker.root-user",
-      "title": "Final stage does not set a non-root USER",
-      "severity": "WARN",
-      "description": "No USER instruction was found in the final stage, ...",
-      "file": "Dockerfile",
-      "line": 7,
-      "recommendation": "Create an unprivileged user ..."
+      "id": "secrets.token",
+      "title": "Stripe live secret key (sk_l****)",
+      "severity": "ERROR",
+      "description": "A value matching the Stripe live secret key format appears in billing.go. ...",
+      "file": "billing.go",
+      "line": 3,
+      "recommendation": "Revoke and rotate the credential now, ..."
     }
   ],
-  "summary": { "info": 6, "warn": 9, "error": 0, "score": 73, "grade": "C" }
+  "summary": { "info": 8, "warn": 16, "error": 1, "score": 42, "grade": "D" }
 }
 ```
 
@@ -153,22 +170,52 @@ Every diagnostic carries the same seven fields: `id`, `title`, `severity`,
 
 Rule IDs are stable and part of the CLI contract. Severities are fixed per
 rule: INFO reports a fact or a passing check, WARN a likely problem worth
-reviewing, ERROR a definite problem.
+reviewing, ERROR a definite problem. Run `repodoctor checks` for the full
+list.
 
 ### project
 
 | Rule                       | Severity | Fires when                                                           |
 |----------------------------|----------|----------------------------------------------------------------------|
 | `project.language`         | INFO     | a language is detected from a manifest or from source-file counts    |
-| `project.package-manager`  | INFO     | a package manager is detected (npm/pnpm/yarn/bun via `packageManager` or lockfile, poetry/pdm/uv/pipenv/pip, cargo, maven, gradle, bundler, composer, nuget, mix, pub, swiftpm, go modules, deno) |
+| `project.package-manager`  | INFO     | a package manager is detected (npm/pnpm/yarn/bun, poetry/pdm/uv/pipenv/pip, cargo, maven, gradle, bundler, composer, nuget, mix, pub, swiftpm, go modules, deno) |
 | `project.lockfile-missing` | WARN     | a manifest whose ecosystem expects a lockfile has none next to it    |
 | `project.unknown`          | WARN     | no manifest and no recognizable source files                          |
+
+### docs
+
+| Rule                   | Severity | Fires when                                                    |
+|------------------------|----------|---------------------------------------------------------------|
+| `docs.readme`          | INFO     | a root README with at least 25 words exists                   |
+| `docs.readme-short`    | WARN     | the root README has fewer than 25 words                        |
+| `docs.readme-missing`  | WARN     | there is no README at the root                                 |
+| `docs.license`         | INFO     | a root LICENSE, LICENCE, COPYING or UNLICENSE file exists      |
+| `docs.license-missing` | WARN     | there is no license at the root                                |
+
+### tests
+
+| Rule                   | Severity | Fires when                                                           |
+|------------------------|----------|----------------------------------------------------------------------|
+| `tests.framework`      | INFO     | a framework is configured: go test, pytest, Jest, Vitest, Mocha, AVA, Jasmine, Playwright, Cypress, node:test, cargo test, JUnit, RSpec, PHPUnit |
+| `tests.files`          | INFO     | test files following the ecosystem's naming conventions exist         |
+| `tests.missing`        | WARN     | a detected language has no test files                                 |
+| `tests.no-test-script` | WARN     | a package.json has no `test` script, or only npm's failing placeholder |
+
+### ci
+
+| Rule                     | Severity | Fires when                                                              |
+|--------------------------|----------|-------------------------------------------------------------------------|
+| `ci.present`             | INFO     | GitHub Actions, GitLab CI, CircleCI, Jenkins, Azure Pipelines, Travis, Bitbucket or Buildkite config exists |
+| `ci.missing`             | WARN     | no CI configuration is found                                             |
+| `ci.unpinned-action`     | WARN     | a workflow `uses:` an action with no version or a branch such as `@main` |
+| `ci.permissions-missing` | WARN     | a workflow never sets `permissions:`, so GITHUB_TOKEN keeps its default scope |
+| `ci.pull-request-target` | ERROR    | a `pull_request_target` workflow checks out the pull request's head       |
 
 ### docker
 
 | Rule                          | Severity | Fires when                                                                 |
 |-------------------------------|----------|----------------------------------------------------------------------------|
-| `docker.present`              | INFO     | a `Dockerfile`, `Dockerfile.*` or `*.Dockerfile` is found                  |
+| `docker.present`              | INFO     | a `Dockerfile`, `Dockerfile.*` or `*.Dockerfile` with a `FROM` is found     |
 | `docker.compose`              | INFO     | a `compose.yaml` / `docker-compose.yml` is found                           |
 | `docker.unpinned-base-image`  | WARN     | `FROM` has no tag or uses `:latest` (digests, `scratch` and stage aliases are fine) |
 | `docker.root-user`            | WARN     | the final stage sets no `USER`, or its last `USER` is root; `USER` inherited from a parent stage counts |
@@ -185,16 +232,43 @@ continuations, the JSON exec form and heredocs, so script bodies inside
 | Rule                   | Severity | Fires when                                                                   |
 |------------------------|----------|------------------------------------------------------------------------------|
 | `env.file-ignored`     | INFO     | a `.env`, `.env.local`, `.env.production`… exists and a `.gitignore` rule matches it |
-| `env.file-not-ignored` | WARN     | such a file exists and no `.gitignore` rule (in any parent directory) matches it |
+| `env.file-not-ignored` | WARN     | such a file exists and no `.gitignore` rule matches it                         |
 | `env.example-missing`  | WARN     | a directory has env files but no `.env.example`, `.env.sample`, `.env.template` or `.env.dist` |
 
-`.gitignore` evaluation supports negation, anchoring, directory-only
-patterns, globs and `**`, and nested `.gitignore` files override parent ones.
+### secrets
+
+| Rule                  | Severity | Fires when                                                              |
+|-----------------------|----------|-------------------------------------------------------------------------|
+| `secrets.token`       | ERROR    | a value matches a known format: AWS access key, GitHub token, Slack token or webhook, Stripe live key, Google API key, npm token, OpenAI or Anthropic API key |
+| `secrets.private-key` | ERROR    | a PEM private key block                                                  |
+| `secrets.generic`     | WARN     | a random-looking value (Shannon entropy ≥ 3.5) is assigned to a name like `password`, `api_key` or `token` |
+
+Gitignored files, lockfiles, minified bundles and binaries are skipped.
+Placeholders such as `changeme`, `${VAR}` or `os.environ[...]` are not
+flagged. Add `repodoctor:ignore` to a line to silence it, for example in
+test fixtures.
+
+### largefiles
+
+| Rule               | Severity | Fires when                                    |
+|--------------------|----------|-----------------------------------------------|
+| `largefiles.large` | WARN     | a file that is not gitignored exceeds 5 MiB   |
+| `largefiles.huge`  | ERROR    | a file that is not gitignored exceeds 50 MiB  |
+
+### todo
+
+| Rule           | Severity | Fires when                                                       |
+|----------------|----------|------------------------------------------------------------------|
+| `todo.summary` | INFO     | always; counts `TODO:`, `FIXME:` and `HACK:` markers (also `TODO(name):`) in source files and lists the files with the most |
+
+`.gitignore` evaluation, used by the env, secrets, largefiles and todo
+checks, supports negation, anchoring, directory-only patterns, globs and
+`**`, and nested `.gitignore` files override parent ones.
 
 ## How it works
 
 ```
-path -> repo.Index (one walk) -> repo.Detect (profile) -> engine (checks in a worker pool) -> report
+path -> repo.Index (one walk) -> check.Context (profile + .gitignore rules) -> engine (checks in a worker pool) -> report
 ```
 
 - The filesystem is walked exactly once into an immutable index that all
@@ -204,8 +278,11 @@ path -> repo.Index (one walk) -> repo.Detect (profile) -> engine (checks in a wo
   and declare their rules up front. The engine drops any diagnostic whose
   rule was not declared and reports it as a check error, so typos cannot
   ship silently.
-- Checks run concurrently, bounded by `--jobs`. A panicking or failing check
-  is reported in the output and never aborts the scan.
+- Checks run concurrently, bounded by `--jobs`. Checks that read file
+  contents use a shared scanner that reads files in a bounded worker pool,
+  skips binary and oversized files, and returns results in file order.
+- A panicking or failing check is reported in the output and never aborts
+  the scan.
 - Output order never depends on scheduling: registration order, then file,
   line, rule ID and title.
 - Score: 100 minus 3 per WARN and 10 per ERROR, clamped to 0..100.
@@ -226,7 +303,7 @@ The full design, interfaces and milestone plan are in
 ```bash
 make test        # go test -race -cover ./...
 make lint        # gofmt -s -l + go vet
-make bench       # index walk, gitignore matcher and full-scan benchmarks
+make bench       # index walk, gitignore matcher, content scanner, secrets and full-scan benchmarks
 make scan        # build and scan this repository
 ```
 
@@ -235,9 +312,9 @@ Everything else is the Go standard library.
 
 ## Roadmap
 
-- **M2** `docs` (README, LICENSE), `tests` (test configuration per
-  ecosystem), `ci` (GitHub Actions workflows), `secrets`, `todo`,
-  `largefiles`; a shared concurrent content pass so each file is read once.
+- ~~**M1** CLI skeleton; project, docker and env checks.~~ Done.
+- ~~**M2** docs, tests, ci, secrets, largefiles and todo checks; concurrent
+  content scanner.~~ Done.
 - **M3** git awareness (tracked files, `.gitignore`-aware walk),
   repository statistics, `.repodoctor.yml` configuration.
 - **M4** `repodoctor github owner/repo` via the GitHub REST API.

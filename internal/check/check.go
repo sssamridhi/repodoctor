@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/sssamridhi/repodoctor/internal/diag"
+	"github.com/sssamridhi/repodoctor/internal/gitignore"
 	"github.com/sssamridhi/repodoctor/internal/repo"
 )
 
@@ -23,6 +24,9 @@ type Context struct {
 	Index *repo.Index
 	// Profile holds the detected languages, package managers and manifests.
 	Profile repo.Profile
+	// Ignores holds every .gitignore in the tree. Nil means no ignore
+	// rules are known; use Ignored rather than reading it directly.
+	Ignores *gitignore.Stack
 }
 
 // Rule describes one kind of finding a check can emit. Rules have a fixed

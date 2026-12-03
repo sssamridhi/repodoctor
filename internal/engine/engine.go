@@ -40,8 +40,8 @@ func Scan(ctx context.Context, root string, opts Options) (*diag.Report, error) 
 	if err != nil {
 		return nil, err
 	}
-	profile := repo.Detect(ix)
-	rc := &check.Context{Root: ix.Root(), Index: ix, Profile: profile}
+	rc := check.NewContext(ix)
+	profile := rc.Profile
 
 	jobs := opts.Jobs
 	if jobs <= 0 {

@@ -21,12 +21,17 @@ func run(t *testing.T, args ...string) (code int, stdout, stderr string) {
 	return code, out.String(), errb.String()
 }
 
+// goProject is a small but healthy project: every default check passes.
 func goProject(t *testing.T) string {
 	t.Helper()
 	return testutil.WriteTree(t, map[string]string{
-		"go.mod":  "module example.com/app\n",
-		"go.sum":  "",
-		"main.go": "package main\n",
+		"go.mod":                   "module example.com/app\n",
+		"go.sum":                   "",
+		"main.go":                  "package main\n",
+		"main_test.go":             "package main\n",
+		"LICENSE":                  "MIT\n",
+		"README.md":                "# App\n\n" + strings.Repeat("This tool does one useful thing well. ", 5),
+		".github/workflows/ci.yml": "on: push\npermissions:\n  contents: read\njobs: {}\n",
 	})
 }
 
@@ -78,7 +83,7 @@ func TestScanJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &rep); err != nil {
 		t.Fatalf("invalid JSON: %v\n%s", err, out)
 	}
-	if rep.Tool.Name != "repodoctor" || len(rep.Diagnostics) == 0 || strings.Join(rep.Checks, ",") != "project,docker,env" {
+	if rep.Tool.Name != "repodoctor" || len(rep.Diagnostics) == 0 || strings.Join(rep.Checks, ",") != "project,docs,tests,ci,docker,env,secrets,largefiles,todo" {
 		t.Errorf("report = %+v", rep)
 	}
 }
@@ -120,7 +125,7 @@ func TestScanUsageErrors(t *testing.T) {
 	}{
 		{"missing path", []string{"scan", filepath.Join(root, "nope")}, "nope"},
 		{"unknown check", []string{"scan", root, "--only", "nope"}, `unknown check "nope"`},
-		{"everything skipped", []string{"scan", root, "--skip", "project,docker,env"}, "no checks selected"},
+		{"everything skipped", []string{"scan", root, "--skip", "project,docs,tests,ci,docker,env,secrets,largefiles,todo"}, "no checks selected"},
 		{"bad format", []string{"scan", root, "--format", "xml"}, `unknown format "xml"`},
 		{"unknown flag", []string{"scan", root, "--bogus"}, "unknown flag"},
 		{"too many args", []string{"scan", root, "extra"}, "accepts at most 1 arg"},
@@ -159,7 +164,7 @@ func TestScanOnlyAndSkip(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &rep); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(rep.Checks, ",") != "project,env" {
+	if strings.Join(rep.Checks, ",") != "project,docs,tests,ci,env,secrets,largefiles,todo" {
 		t.Errorf("--skip docker ran %v", rep.Checks)
 	}
 }

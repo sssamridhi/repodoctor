@@ -4,14 +4,12 @@ package env
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/sssamridhi/repodoctor/internal/check"
 	"github.com/sssamridhi/repodoctor/internal/diag"
-	"github.com/sssamridhi/repodoctor/internal/gitignore"
 	"github.com/sssamridhi/repodoctor/internal/repo"
 )
 
@@ -84,14 +82,9 @@ func (Check) Run(_ context.Context, rc *check.Context) ([]diag.Diagnostic, error
 	if len(envFiles) == 0 {
 		return nil, nil
 	}
-	stack, err := loadGitignores(rc.Index)
-	if err != nil {
-		return nil, err
-	}
-
 	var out []diag.Diagnostic
 	for _, f := range envFiles {
-		if stack.Ignored(f.Path, false) {
+		if rc.Ignored(f.Path) {
 			out = append(out, RuleFileIgnored.Diag(diag.Diagnostic{
 				Title:       f.Base() + " is ignored by git",
 				Description: fmt.Sprintf("%s exists and matches a .gitignore rule, so it will not be committed.", f.Path),
@@ -133,20 +126,4 @@ func hasTemplate(ix *repo.Index, dir string) bool {
 	return slices.ContainsFunc(ix.Files(), func(f repo.File) bool {
 		return f.Dir() == dir && IsTemplate(f.Base())
 	})
-}
-
-// loadGitignores collects every .gitignore in the tree into a Stack.
-func loadGitignores(ix *repo.Index) (*gitignore.Stack, error) {
-	stack := &gitignore.Stack{}
-	for _, f := range ix.Base(".gitignore") {
-		b, err := ix.Read(f.Path)
-		if errors.Is(err, repo.ErrTooLarge) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		stack.Add(f.Dir(), gitignore.ParseString(string(b)))
-	}
-	return stack, nil
 }
