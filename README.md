@@ -231,7 +231,7 @@ jobs:
   repodoctor:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: sssamridhi/repodoctor@main
         with:
           fail-on: error           # error, warn, info or never
