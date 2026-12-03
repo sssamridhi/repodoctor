@@ -30,9 +30,9 @@ func fake(responses map[string]string, fail map[string]error) gitinfo.Runner {
 
 func TestLoadWithFakeGit(t *testing.T) {
 	run := fake(map[string]string{
-		"rev-parse --is-inside-work-tree":            "true\n",
-		"ls-files -z --cached":                       "a.go\x00dir/b.go\x00.env\x00",
-		"rev-parse --abbrev-ref HEAD":                "main\n",
+		"rev-parse --is-inside-work-tree": "true\n",
+		"ls-files -z --cached":            "a.go\x00dir/b.go\x00.env\x00",
+		"rev-parse --abbrev-ref HEAD":     "main\n",
 		// Newest first, like git log. Lines without a tab are skipped; a bad
 		// date still counts the commit and its author.
 		"log --format=%aE%x09%cI": "a@x.io\t2026-11-30T12:00:00+00:00\n" +
