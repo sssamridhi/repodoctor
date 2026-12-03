@@ -34,6 +34,7 @@ func goProject(t *testing.T) string {
 		"LICENSE":                  "MIT\n",
 		"README.md":                "# App\n\n" + strings.Repeat("This tool does one useful thing well. ", 5),
 		".github/workflows/ci.yml": "on: push\npermissions:\n  contents: read\njobs: {}\n",
+		".github/dependabot.yml":   "version: 2\n",
 	})
 }
 

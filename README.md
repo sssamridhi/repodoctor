@@ -46,9 +46,11 @@ Secrets are always masked in output, so reports can be shared safely.
 
 ## Status
 
-Milestone 3 is complete: ten checks covering project type, git history,
-docs, tests, CI, Docker, env files, secrets, large files and TODO markers,
-plus git awareness and a `.repodoctor.yml` configuration file. See the
+Milestone 4 is complete: eleven checks covering project type, git history,
+hosting metadata, docs, tests, CI, Docker, env files, secrets, large files
+and TODO markers; git awareness; a `.repodoctor.yml` configuration file; and
+`repodoctor github owner/repo` for scanning GitHub repositories without
+cloning them. See the
 [roadmap](#roadmap) for what comes next and [docs/DESIGN.md](docs/DESIGN.md)
 for the architecture.
 
@@ -100,6 +102,7 @@ Exit codes:
 Other commands:
 
 ```bash
+repodoctor github owner/repo   # scan a GitHub repository (see below)
 repodoctor checks     # list every check and the rules it can emit
 repodoctor version    # version, commit, Go toolchain
 ```
@@ -171,6 +174,47 @@ Every diagnostic carries the same seven fields: `id`, `title`, `severity`,
 - run: go run github.com/sssamridhi/repodoctor/cmd/repodoctor@latest scan . --fail-on warn
 ```
 
+### Scanning a GitHub repository
+
+`repodoctor github` downloads a repository's source tarball through the
+GitHub REST API, scans it with every local check, and adds the `remote`
+check for facts only GitHub knows. Nothing is cloned and the temporary copy
+is deleted afterwards.
+
+```bash
+repodoctor github spf13/cobra
+repodoctor github https://github.com/owner/repo --ref v1.2.0 --format json
+```
+
+```
+Downloading spf13/cobra@main...
+RepoDoctor dev  https://github.com/spf13/cobra@main
+Go (go.mod) · go modules
+
+✓ Go project detected                      go.mod       project.language
+✓ go modules detected                      go.mod       project.package-manager
+✓ spf13/cobra at main                                   remote.repository
+✓ License found                            LICENSE.txt  docs.license
+✓ README found                             README.md    docs.readme
+✓ 17 Go test files                                      tests.files
+✓ go test configured                       go.mod       tests.framework
+✓ GitHub Actions configured (2 workflows)               ci.present
+✓ 2 TODO/FIXME/HACK markers in 2 files                  todo.summary
+
+Health 100/100 (A) · 9 info · 0 warn · 0 error · 66 files in 862ms
+```
+
+Without a token, GitHub allows 60 API requests per hour and only public
+repositories; each scan uses three. Set `GITHUB_TOKEN` (or `GH_TOKEN`) to
+scan private repositories and raise the limit to 5,000. The token is read
+from the environment only, never from a flag, so it does not end up in shell
+history. For GitHub Enterprise Server pass `--api-url
+https://ghe.example.com/api/v3` or set `GITHUB_API_URL`.
+
+`github` accepts the same output, check and config flags as `scan`. The
+`.repodoctor.yml` inside the downloaded repository is honored. The `git`
+check is skipped because a tarball has no history.
+
 ### Configuration
 
 Put a `.repodoctor.yml` in the repository root to tune a scan. Every key is
@@ -231,6 +275,19 @@ list.
 Contributor counts come from distinct author emails; the emails themselves
 are never stored or reported.
 
+### remote
+
+Runs only for `repodoctor github`.
+
+| Rule                          | Severity | Fires when                                                    |
+|-------------------------------|----------|---------------------------------------------------------------|
+| `remote.repository`           | INFO     | always; stars, open issues, fork/private flags and topics      |
+| `remote.archived`             | WARN     | the repository is archived                                     |
+| `remote.description-missing`  | WARN     | the repository has no description                              |
+| `remote.branch-unprotected`   | WARN     | the default branch has no protection rules (when GitHub says)  |
+| `remote.license-unrecognized` | WARN     | a license file exists but GitHub cannot identify it            |
+| `remote.inactive`             | WARN     | no pushes for longer than `stale_after_days` (default 365)     |
+
 ### docs
 
 | Rule                   | Severity | Fires when                                                    |
@@ -259,6 +316,7 @@ are never stored or reported.
 | `ci.unpinned-action`     | WARN     | a workflow `uses:` an action with no version or a branch such as `@main` |
 | `ci.permissions-missing` | WARN     | a workflow never sets `permissions:`, so GITHUB_TOKEN keeps its default scope |
 | `ci.pull-request-target` | ERROR    | a `pull_request_target` workflow checks out the pull request's head       |
+| `ci.dependency-updates-missing` | WARN | GitHub Actions and dependency manifests exist but no Dependabot or Renovate config does |
 
 ### docker
 
@@ -368,7 +426,7 @@ Everything else is the Go standard library.
   content scanner.~~ Done.
 - ~~**M3** git awareness, repository statistics, `.repodoctor.yml`
   configuration.~~ Done.
-- **M4** `repodoctor github owner/repo` via the GitHub REST API.
+- ~~**M4** `repodoctor github owner/repo` via the GitHub REST API.~~ Done.
 - **M5** `repodoctor history` backed by SQLite, with scan-to-scan diffs.
 - **M6** `repodoctor report --format sarif` and a GitHub Action that
   uploads results to code scanning and comments on pull requests.

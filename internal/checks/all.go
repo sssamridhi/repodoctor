@@ -11,6 +11,7 @@ import (
 	"github.com/sssamridhi/repodoctor/internal/checks/gitcheck"
 	"github.com/sssamridhi/repodoctor/internal/checks/largefiles"
 	"github.com/sssamridhi/repodoctor/internal/checks/project"
+	"github.com/sssamridhi/repodoctor/internal/checks/remote"
 	"github.com/sssamridhi/repodoctor/internal/checks/secrets"
 	"github.com/sssamridhi/repodoctor/internal/checks/tests"
 	"github.com/sssamridhi/repodoctor/internal/checks/todo"
@@ -21,6 +22,7 @@ func Default() []check.Check {
 	return []check.Check{
 		project.New(),
 		gitcheck.New(),
+		remote.New(),
 		docs.New(),
 		tests.New(),
 		ci.New(),

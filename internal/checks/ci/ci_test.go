@@ -130,3 +130,22 @@ func TestIsWorkflow(t *testing.T) {
 		}
 	}
 }
+
+func TestDependencyUpdates(t *testing.T) {
+	workflow := "permissions:\n  contents: read\njobs: {}\n"
+	ds := run(t, map[string]string{".github/workflows/ci.yml": workflow, "go.mod": "module x\n"})
+	if got := locs(ds); got != "ci.dependency-updates-missing@ ci.present@.github/workflows/ci.yml" {
+		t.Errorf("without a bot: %q", got)
+	}
+	for _, bot := range []string{".github/dependabot.yml", "renovate.json", ".github/renovate.json5"} {
+		ds := run(t, map[string]string{".github/workflows/ci.yml": workflow, "go.mod": "module x\n", bot: "{}"})
+		if got := locs(ds); got != "ci.present@.github/workflows/ci.yml" {
+			t.Errorf("with %s: %q", bot, got)
+		}
+	}
+	// Projects outside GitHub Actions are not told to use Dependabot.
+	ds = run(t, map[string]string{".gitlab-ci.yml": "x: 1\n", "go.mod": "module x\n"})
+	if got := locs(ds); got != "ci.present@.gitlab-ci.yml" {
+		t.Errorf("gitlab: %q", got)
+	}
+}

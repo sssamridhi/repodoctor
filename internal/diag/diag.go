@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sssamridhi/repodoctor/internal/gitinfo"
+	"github.com/sssamridhi/repodoctor/internal/hosting"
 	"github.com/sssamridhi/repodoctor/internal/repo"
 )
 
@@ -194,6 +195,8 @@ type Report struct {
 	Stats      repo.Stats   `json:"stats"`
 	// Git is nil when the directory is not a git work tree.
 	Git *gitinfo.Summary `json:"git,omitempty"`
+	// Remote is the hosting service metadata for remote scans.
+	Remote *hosting.Metadata `json:"remote,omitempty"`
 	// Config is the configuration file that was applied, if any.
 	Config      string       `json:"config,omitempty"`
 	Checks      []string     `json:"checks"`

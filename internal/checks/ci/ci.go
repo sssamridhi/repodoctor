@@ -40,7 +40,18 @@ var (
 		ID: "ci.pull-request-target", Severity: diag.Error,
 		Summary: "pull_request_target workflow checks out untrusted code",
 	}
+	RuleDependencyUpdates = check.Rule{
+		ID: "ci.dependency-updates-missing", Severity: diag.Warn,
+		Summary: "No Dependabot or Renovate configuration",
+	}
 )
+
+// dependencyBots are the files that configure automated dependency updates.
+var dependencyBots = []string{
+	".github/dependabot.yml", ".github/dependabot.yaml",
+	"renovate.json", "renovate.json5", ".renovaterc", ".renovaterc.json",
+	".github/renovate.json", ".github/renovate.json5", ".gitlab/renovate.json",
+}
 
 // providers maps CI systems to the files that configure them.
 var providers = []struct {
@@ -78,7 +89,7 @@ func (Check) Description() string {
 
 // Rules implements check.Check.
 func (Check) Rules() []check.Rule {
-	return []check.Rule{RulePresent, RuleMissing, RuleUnpinnedAction, RulePermissionsMissing, RulePullRequestTarget}
+	return []check.Rule{RulePresent, RuleMissing, RuleUnpinnedAction, RulePermissionsMissing, RulePullRequestTarget, RuleDependencyUpdates}
 }
 
 // Run implements check.Check.
@@ -107,8 +118,25 @@ func (Check) Run(ctx context.Context, rc *check.Context) ([]diag.Diagnostic, err
 		})}, nil
 	}
 
+	if len(rc.Index.Match(IsWorkflow)) > 0 && len(rc.Profile.Manifests) > 0 && !hasDependencyBot(rc.Index) {
+		out = append(out, RuleDependencyUpdates.Diag(diag.Diagnostic{
+			Title:          "Dependencies are not updated automatically",
+			Description:    "The project has dependency manifests but no Dependabot or Renovate configuration, so outdated and vulnerable dependencies are only noticed when someone looks.",
+			Recommendation: "Add .github/dependabot.yml with an entry per package ecosystem (and one for github-actions), or a renovate.json.",
+		}))
+	}
+
 	lint, err := content.Scan(ctx, rc.Index, rc.Index.Match(IsWorkflow), content.Options{}, LintWorkflow)
 	return append(out, lint...), err
+}
+
+func hasDependencyBot(ix *repo.Index) bool {
+	for _, name := range dependencyBots {
+		if ix.Has(name) {
+			return true
+		}
+	}
+	return false
 }
 
 // LintWorkflow returns the findings for one GitHub Actions workflow.

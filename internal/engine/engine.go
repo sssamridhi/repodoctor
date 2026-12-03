@@ -16,6 +16,7 @@ import (
 	"github.com/sssamridhi/repodoctor/internal/config"
 	"github.com/sssamridhi/repodoctor/internal/diag"
 	"github.com/sssamridhi/repodoctor/internal/gitinfo"
+	"github.com/sssamridhi/repodoctor/internal/hosting"
 	"github.com/sssamridhi/repodoctor/internal/repo"
 )
 
@@ -38,6 +39,8 @@ type Options struct {
 	Git bool
 	// GitRunner overrides how git is invoked (tests). Nil runs git.
 	GitRunner gitinfo.Runner
+	// Remote is hosting metadata for remote scans; nil for local scans.
+	Remote *hosting.Metadata
 }
 
 // Scan analyzes the directory at root and returns the report. The only
@@ -55,6 +58,7 @@ func Scan(ctx context.Context, root string, opts Options) (*diag.Report, error) 
 	}
 	rc := check.NewContext(ix)
 	rc.Config = opts.Config
+	rc.Remote = opts.Remote
 	if opts.Git {
 		// Any failure (no git, not a repository) just means no git data.
 		if info, err := gitinfo.Load(ctx, ix.Root(), opts.GitRunner); err == nil {
@@ -96,6 +100,7 @@ func Scan(ctx context.Context, root string, opts Options) (*diag.Report, error) 
 	if opts.Config != nil {
 		rep.Config = opts.Config.Path
 	}
+	rep.Remote = opts.Remote
 	return rep, nil
 }
 

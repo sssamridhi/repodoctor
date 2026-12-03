@@ -155,7 +155,7 @@ No other file changes. `repodoctor checks` lists it automatically.
 
 ```
 cmd/repodoctor/          main: signal handling, exit code
-internal/cli/            Cobra commands: scan, checks, version; exit codes
+internal/cli/            Cobra commands: scan, github, checks, version; exit codes
 internal/engine/         orchestration: index -> profile -> checks -> report
 internal/check/          Check interface, Context, Rule, Registry
 internal/checks/         Default() list of enabled checks
@@ -169,7 +169,10 @@ internal/checks/secrets/ credential detection
 internal/checks/largefiles/ oversized files
 internal/checks/todo/    TODO/FIXME/HACK counts
 internal/checks/gitcheck/ git history and .gitignore hygiene
+internal/checks/remote/  hosting metadata (archived, protection, activity)
 internal/gitinfo/        tracked files and history via the git CLI
+internal/github/         GitHub REST client and safe tarball extraction
+internal/hosting/        neutral hosting-service metadata type
 internal/config/         .repodoctor.yml loading and validation
 internal/content/        concurrent file-content scanner
 internal/diag/           Severity, Diagnostic, Summary, Report, score
@@ -186,15 +189,16 @@ docs/                    this document
 Import graph (no cycles; each package depends only on those listed):
 
 ```
-cli      -> engine, checks, check, config, report, diag, version
+cli      -> engine, checks, check, config, github, hosting, report, diag, version
+github   -> hosting
 checks/* -> check, content, diag, repo, dockerfile
 content  -> diag, repo
-check    -> config, diag, repo, gitignore, gitinfo
+check    -> config, diag, repo, gitignore, gitinfo, hosting
 config   -> diag, gitignore
-engine   -> check, config, diag, gitinfo, repo
+engine   -> check, config, diag, gitinfo, hosting, repo
 report   -> diag, repo
-diag     -> repo, gitinfo
-repo, dockerfile, gitignore, gitinfo, version -> standard library only
+diag     -> repo, gitinfo, hosting
+repo, dockerfile, gitignore, gitinfo, hosting, version -> standard library only
 ```
 
 Everything is under `internal/` because RepoDoctor is a binary, not a
@@ -311,14 +315,29 @@ commit, and updated README examples.
 - The walk still indexes ignored files rather than honoring `.gitignore`
   during the walk, because the env and git checks need to see them.
 
-### M4: `repodoctor github owner/repo`
+### M4: `repodoctor github owner/repo` (done)
 
-- GitHub REST client on `net/http` (token from `GITHUB_TOKEN`/`GH_TOKEN`,
-  rate-limit and retry handling). Downloads the default-branch tarball to a
-  temp dir and runs the local scan on it.
-- Remote-only checks: branch protection, archived flag, description and
-  topics, license detected by GitHub, stale default branch, Dependabot or
-  Renovate config.
+- `internal/github`: REST client on `net/http` only. Token from
+  `GITHUB_TOKEN`/`GH_TOKEN` (never a flag). Retries 5xx, 429 and network
+  errors with exponential backoff and `Retry-After`; maps 404, 401 and an
+  exhausted rate limit to `ErrNotFound`, `ErrUnauthorized` and
+  `RateLimitError` (with the reset time). Branch protection is fetched best
+  effort: a failure leaves it unknown rather than failing the scan.
+- `github.Extract` unpacks the tarball into a temp dir. It strips GitHub's
+  wrapper directory, cleans every name, rejects anything that would land
+  outside the destination, skips links and special files, and caps size
+  (1 GiB) and file count (200,000).
+- `internal/hosting.Metadata` is a plain data type on `check.Context.Remote`
+  and in the JSON report, so checks never depend on the API client and a
+  GitLab backend could fill the same struct.
+- New `remote` check: archived, description, branch protection, license
+  GitHub cannot identify, inactivity. It is silent on local scans.
+- `ci.dependency-updates-missing` (the Dependabot/Renovate rule) lives in
+  the `ci` check rather than `remote`, because it is a file in the
+  repository and applies to local scans too.
+- `scan` and `github` share one `runScan`; `github` only produces the
+  directory, metadata and display path. The `git` check is dropped for
+  tarballs unless `--only git` asks for it.
 
 ### M5: history
 

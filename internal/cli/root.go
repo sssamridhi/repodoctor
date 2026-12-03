@@ -54,7 +54,7 @@ conventional files are missing and which configuration mistakes it contains.`,
 	}
 	root.SetOut(stdout)
 	root.SetErr(stderr)
-	root.AddCommand(newScanCommand(), newChecksCommand(), newVersionCommand())
+	root.AddCommand(newScanCommand(), newGitHubCommand(), newChecksCommand(), newVersionCommand())
 	return root
 }
 

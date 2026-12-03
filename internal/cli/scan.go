@@ -6,20 +6,24 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/sssamridhi/repodoctor/internal/check"
 	"github.com/sssamridhi/repodoctor/internal/checks"
 	"github.com/sssamridhi/repodoctor/internal/config"
 	"github.com/sssamridhi/repodoctor/internal/diag"
 	"github.com/sssamridhi/repodoctor/internal/engine"
+	"github.com/sssamridhi/repodoctor/internal/hosting"
 	"github.com/sssamridhi/repodoctor/internal/report"
 	"github.com/sssamridhi/repodoctor/internal/version"
 )
 
+// scanOptions holds the flags shared by every command that runs a scan.
 type scanOptions struct {
 	format   string
 	output   string
@@ -33,6 +37,33 @@ type scanOptions struct {
 	config   string
 	noConfig bool
 	noGit    bool
+}
+
+// target is what a scan runs against.
+type target struct {
+	// root is the directory to scan.
+	root string
+	// display replaces the temporary directory in reports for remote scans.
+	display string
+	// remote is hosting metadata for remote scans.
+	remote *hosting.Metadata
+}
+
+// Formats lists the supported --format values.
+var Formats = []string{"table", "json"}
+
+func addScanFlags(f *pflag.FlagSet, o *scanOptions) {
+	f.StringVarP(&o.format, "format", "f", "table", "output format: "+strings.Join(Formats, ", "))
+	f.StringVarP(&o.output, "output", "o", "", "write the report to this file instead of stdout")
+	f.StringVar(&o.failOn, "fail-on", "error", `exit 1 when findings reach this severity: "error", "warn", "info" or "never"`)
+	f.IntVarP(&o.jobs, "jobs", "j", 0, "checks to run concurrently (default: number of CPUs)")
+	f.StringSliceVar(&o.only, "only", nil, "run only these checks (comma-separated IDs)")
+	f.StringSliceVar(&o.skip, "skip", nil, "skip these checks (comma-separated IDs)")
+	f.BoolVarP(&o.verbose, "verbose", "v", false, "show the description and recommendation under each finding")
+	f.BoolVar(&o.noColor, "no-color", false, "disable colors (NO_COLOR in the environment does the same)")
+	f.DurationVar(&o.timeout, "timeout", 0, "abort after this duration, e.g. 30s (0 = no limit)")
+	f.StringVarP(&o.config, "config", "c", "", "configuration file (default: .repodoctor.yml in the scanned directory)")
+	f.BoolVar(&o.noConfig, "no-config", false, "ignore any .repodoctor.yml")
 }
 
 func newScanCommand() *cobra.Command {
@@ -55,31 +86,35 @@ Exit codes: 0 no findings at or above --fail-on, 1 findings at or above
 			if len(args) == 1 {
 				root = args[0]
 			}
-			return runScan(cmd, root, o)
+			ctx, cancel := scanContext(cmd, o)
+			defer cancel()
+			return runScan(ctx, cmd, o, target{root: root})
 		},
 	}
-	f := cmd.Flags()
-	f.StringVarP(&o.format, "format", "f", "table", `output format: "table" or "json"`)
-	f.StringVarP(&o.output, "output", "o", "", "write the report to this file instead of stdout")
-	f.StringVar(&o.failOn, "fail-on", "error", `exit 1 when findings reach this severity: "error", "warn" or "never"`)
-	f.IntVarP(&o.jobs, "jobs", "j", 0, "checks to run concurrently (default: number of CPUs)")
-	f.StringSliceVar(&o.only, "only", nil, "run only these checks (comma-separated IDs)")
-	f.StringSliceVar(&o.skip, "skip", nil, "skip these checks (comma-separated IDs)")
-	f.BoolVarP(&o.verbose, "verbose", "v", false, "show the description and recommendation under each finding")
-	f.BoolVar(&o.noColor, "no-color", false, "disable colors (NO_COLOR in the environment does the same)")
-	f.DurationVar(&o.timeout, "timeout", 0, "abort the scan after this duration, e.g. 30s (0 = no limit)")
-	f.StringVarP(&o.config, "config", "c", "", "configuration file (default: .repodoctor.yml in the scanned directory)")
-	f.BoolVar(&o.noConfig, "no-config", false, "ignore any .repodoctor.yml")
-	f.BoolVar(&o.noGit, "no-git", false, "do not ask git for tracked files and history")
+	addScanFlags(cmd.Flags(), &o)
+	cmd.Flags().BoolVar(&o.noGit, "no-git", false, "do not ask git for tracked files and history")
 	return cmd
 }
 
-func runScan(cmd *cobra.Command, root string, o scanOptions) error {
-	format := strings.ToLower(strings.TrimSpace(o.format))
-	if format != "table" && format != "json" {
-		return fail(fmt.Errorf("unknown format %q (want table or json)", o.format))
+// scanContext applies --timeout to the command's context.
+func scanContext(cmd *cobra.Command, o scanOptions) (context.Context, context.CancelFunc) {
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	cfg, err := loadConfig(root, o)
+	if o.timeout > 0 {
+		return context.WithTimeout(ctx, o.timeout)
+	}
+	return context.WithCancel(ctx)
+}
+
+// runScan scans t, renders the report and maps findings to the exit code.
+func runScan(ctx context.Context, cmd *cobra.Command, o scanOptions, t target) error {
+	format := strings.ToLower(strings.TrimSpace(o.format))
+	if !slices.Contains(Formats, format) {
+		return fail(fmt.Errorf("unknown format %q (want %s)", o.format, strings.Join(Formats, ", ")))
+	}
+	cfg, err := loadConfig(t.root, o)
 	if err != nil {
 		return fail(err)
 	}
@@ -108,31 +143,28 @@ func runScan(cmd *cobra.Command, root string, o scanOptions) error {
 	if err != nil {
 		return fail(err)
 	}
-
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if o.timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, o.timeout)
-		defer cancel()
+	if t.remote != nil && !containsFold(only, "git") {
+		// A downloaded tarball has no git history, so the git check would
+		// only say "not a repository". The remote check covers activity.
+		selected = slices.DeleteFunc(selected, func(c check.Check) bool { return c.ID() == "git" })
 	}
 
-	rep, err := engine.Scan(ctx, root, engine.Options{
+	rep, err := engine.Scan(ctx, t.root, engine.Options{
 		Checks:  selected,
 		Jobs:    o.jobs,
 		Version: version.Version,
 		Config:  cfg,
-		Git:     !o.noGit,
+		Git:     !o.noGit && t.remote == nil,
+		Remote:  t.remote,
 	})
-	switch {
-	case errors.Is(err, context.DeadlineExceeded):
-		return fail(fmt.Errorf("scan timed out after %s", o.timeout))
-	case errors.Is(err, context.Canceled):
-		return fail(errors.New("scan cancelled"))
-	case err != nil:
-		return fail(err)
+	if err != nil {
+		return fail(contextError(err, o.timeout))
+	}
+	if t.display != "" {
+		rep.Path = t.display
+		if cfg.Path != "" {
+			rep.Config = ".repodoctor.yml (from the repository)"
+		}
 	}
 
 	stdout := cmd.OutOrStdout()
@@ -155,6 +187,28 @@ func runScan(cmd *cobra.Command, root string, o scanOptions) error {
 		return &ExitError{Code: ExitFindings}
 	}
 	return nil
+}
+
+// contextError turns context errors into messages a user understands.
+func contextError(err error, timeout time.Duration) error {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return fmt.Errorf("timed out after %s", timeout)
+	case errors.Is(err, context.Canceled):
+		return errors.New("cancelled")
+	}
+	return err
+}
+
+func containsFold(list []string, want string) bool {
+	for _, item := range list {
+		for _, id := range strings.Split(item, ",") {
+			if strings.EqualFold(strings.TrimSpace(id), want) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func render(w io.Writer, rep *diag.Report, format string, opts report.TableOptions) error {

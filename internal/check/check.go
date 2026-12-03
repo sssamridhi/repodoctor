@@ -14,6 +14,7 @@ import (
 	"github.com/sssamridhi/repodoctor/internal/diag"
 	"github.com/sssamridhi/repodoctor/internal/gitignore"
 	"github.com/sssamridhi/repodoctor/internal/gitinfo"
+	"github.com/sssamridhi/repodoctor/internal/hosting"
 	"github.com/sssamridhi/repodoctor/internal/repo"
 )
 
@@ -35,6 +36,9 @@ type Context struct {
 	// Config is the repository configuration. Nil means defaults; its
 	// methods are safe to call on nil.
 	Config *config.Config
+	// Remote is the hosting service's view of the repository for remote
+	// scans (repodoctor github), nil for local scans.
+	Remote *hosting.Metadata
 }
 
 // Rule describes one kind of finding a check can emit. Rules have a fixed
