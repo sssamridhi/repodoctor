@@ -33,10 +33,13 @@ func TestLoadWithFakeGit(t *testing.T) {
 		"rev-parse --is-inside-work-tree":            "true\n",
 		"ls-files -z --cached":                       "a.go\x00dir/b.go\x00.env\x00",
 		"rev-parse --abbrev-ref HEAD":                "main\n",
-		"rev-list --count HEAD":                      "42\n",
-		"log --format=%aE":                           "a@x.io\nB@x.io\nb@x.io\n\n",
-		"log -1 --format=%cI":                        "2026-11-30T12:00:00+00:00\n",
-		"log --reverse --format=%cI --max-parents=0": "2025-01-02T03:04:05+00:00\n",
+		// Newest first, like git log. Lines without a tab are skipped; a bad
+		// date still counts the commit and its author.
+		"log --format=%aE%x09%cI": "a@x.io\t2026-11-30T12:00:00+00:00\n" +
+			"B@x.io\t2025-06-01T00:00:00+00:00\n" +
+			"b@x.io\t2025-01-02T03:04:05+00:00\n" +
+			"broken line\n" +
+			"c@x.io\tnot-a-date\n",
 	}, nil)
 	info, err := gitinfo.Load(context.Background(), ".", run)
 	if err != nil {
