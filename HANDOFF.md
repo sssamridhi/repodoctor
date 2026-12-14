@@ -69,8 +69,13 @@ or raise the GitHub API rate limit.
 
 ## Setting up on the new machine
 
-1. Copy this folder anywhere, for example `D:\projects\repodoc`. The folder name
-   does not matter to Go or git.
+1. Copy this folder anywhere on the computer's own disk, for example
+   `D:\projects\repodoc`. The folder name does not matter to Go or git. Do not
+   work directly from a FAT32 pen drive: those drives do not record file
+   owners, so git refuses with "detected dubious ownership" and `go build`
+   then fails with "error obtaining VCS status". If you must work from such a
+   drive, run `git config --global --add safe.directory F:/repodoc` (with the
+   drive's letter).
 2. Install Go and Git (table above), then open a terminal in the folder:
 
    ```bash
